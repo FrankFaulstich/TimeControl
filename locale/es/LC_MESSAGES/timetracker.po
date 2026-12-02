@@ -3406,3 +3406,25 @@ msgstr "Se aplica a «Tareas de hoy» y «Planificación de tareas». El grupo d
 
 msgid "Project group settings saved."
 msgstr "Configuración de grupos de proyectos guardada."
+
+msgid "Add to dictionary"
+msgstr "Añadir al diccionario"
+
+msgid "No suggestions"
+msgstr "No hay sugerencias"
+
+#, python-brace-format
+msgid "The word could not be added to the dictionary: {error}"
+msgstr "No se pudo añadir la palabra al diccionario: {error}"
+
+#, python-brace-format
+msgid "The dictionary {path} cannot be read, so the spell check is off: {error}"
+msgstr "No se puede leer el diccionario {path}, por lo que la corrección ortográfica está desactivada: {error}"
+
+#, python-brace-format
+msgid "The dictionary could not be moved: {error}"
+msgstr "No se pudo mover el diccionario: {error}"
+
+#, python-brace-format
+msgid "“{word}” cannot be added to the dictionary."
+msgstr "«{word}» no se puede añadir al diccionario."

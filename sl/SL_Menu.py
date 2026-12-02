@@ -27,6 +27,7 @@ from tt.gc_freeze import freeze_after_read
 from tt.sync_messages import (register_error_message, sign_in_error_message,
                               sync_error_message)
 from tt.markdown_editor import editor_html
+from tt import known_words
 from i18n import _
 
 try:
@@ -1634,9 +1635,105 @@ def _weekday_abbreviations():
             _("Sun")]
 
 
+# The text field the editor hands a word for the known words through (issue
+# #688). Never shown; see tt/markdown_editor.py, learn().
+SPELL_LEARN_KEY = "tc_spell_learn"
+
+
+def _known_words_path():
+    """Where the known words are kept: beside the data file, see tt/known_words.py."""
+    return known_words.path_beside(st.session_state.tracker.file_path)
+
+
+def _learn_word():
+    """
+    Writes the words the editor handed over into the known words, and empties
+    the field again for the next ones.
+
+    What arrives is JSON, {"words": [{"language": ..., "word": ...}, ...]},
+    put there by the script: every word added on the page that the file has
+    not brought back yet, since Streamlit keeps only the newest value when
+    two redraws are asked for at once, and a word in an older one would be
+    lost. Anything else in the field is let go without a word - nobody typed
+    it. A word known_words does not take is said, since somebody did ask for
+    it; so is a file that cannot be read, which is left as it is rather than
+    written over.
+    """
+    raw = st.session_state.get(SPELL_LEARN_KEY) or ""
+    st.session_state[SPELL_LEARN_KEY] = ""
+    try:
+        asked = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(asked, dict) or not isinstance(asked.get("words"), list):
+        return
+    try:
+        for entry in asked["words"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("word"), str):
+                continue
+            if not known_words.add(_known_words_path(), entry.get("language"), entry["word"]):
+                set_feedback(_("“{word}” cannot be added to the dictionary.").format(
+                    word=entry["word"]), "error")
+    except (known_words.KnownWordsUnreadable, LockTimeout, OSError) as error:
+        set_feedback(_("The word could not be added to the dictionary: {error}").format(error=error),
+                     "error")
+
+
+def _spell_check():
+    """
+    What the editor's spell check is given (issue #688): the known words, the
+    languages in the order the menu offers them - the interface's own first -
+    and the menu's words. None, and so no spell check, while the file of
+    known words cannot be read: underlining every word, or adding to a list
+    that cannot be read back, would both be wrong. That is said where the
+    notes are.
+    """
+    try:
+        known = known_words.load(_known_words_path())
+    except known_words.KnownWordsUnreadable as error:
+        st.warning(_("The dictionary {path} cannot be read, so the spell check is off: {error}").format(
+            path=_known_words_path(), error=error))
+        return None
+    interface = config.get('language', 'en')
+    order = [interface] if interface in known_words.LANGUAGES else []
+    order += [language for language in known_words.LANGUAGES if language not in order]
+    return {
+        "known": known,
+        "order": order,
+        "labels": {"add": _("Add to dictionary"), "none": _("No suggestions"),
+                   "names": known_words.LANGUAGE_NAMES},
+        "learnKey": SPELL_LEARN_KEY,
+    }
+
+
+def _move_known_words(old_data_file, new_data_file):
+    """
+    Takes the spell check's known words along when the data file moves to
+    another directory (issue #688): they are kept beside it. Where the new
+    directory has a list of its own already, the words are added to it, and
+    the old file is left where it was.
+
+    :return: What went wrong, to be said with the rest of the move - drawn
+        here, it would be gone with the redraw the move ends in - or None.
+    """
+    old = known_words.path_beside(old_data_file)
+    new = known_words.path_beside(new_data_file)
+    if not os.path.exists(old) or os.path.abspath(old) == os.path.abspath(new):
+        return None
+    try:
+        if os.path.exists(new):
+            known_words.merge_into(old, new)
+        else:
+            shutil.move(old, new)
+    except (known_words.KnownWordsUnreadable, LockTimeout, OSError) as error:
+        return _("The dictionary could not be moved: {error}").format(error=error)
+    return None
+
+
 def render_markdown_editor(*keys):
     """
-    Gives the named note fields list continuation, Tab indenting and colour.
+    Gives the named note fields list continuation, Tab indenting, colour and
+    a spell check.
 
     Call it once per view, with the keys of every notes field on it. The
     order does not matter: the script finds a field by the class Streamlit
@@ -1645,10 +1742,12 @@ def render_markdown_editor(*keys):
 
     The component renders nothing of its own. Streamlit still gives an iframe
     a slot in the layout, so the slot is taken back out below; without that
-    every notes field would sit under a blank strip.
+    every notes field would sit under a blank strip. The same goes for the
+    text field the spell check hands a new word to Python through (issue
+    #688): it is there for the script, not for anyone to see.
 
     See tt/markdown_editor.py for what the script does and why it has to be
-    a script at all.
+    a script at all, and tt/known_words.py for the known words.
     """
     st.markdown("""
         <style>
@@ -1656,9 +1755,16 @@ def render_markdown_editor(*keys):
         [data-testid="stElementContainer"]:has(> [data-testid="stIFrame"][height="0"]) {
             display: none !important;
         }
+        .st-key-%s {
+            display: none !important;
+        }
         </style>
-        """, unsafe_allow_html=True)
-    components.html(editor_html(keys), height=0)
+        """ % SPELL_LEARN_KEY, unsafe_allow_html=True)
+    spell = _spell_check()
+    if spell is not None:
+        st.text_input(_("Add to dictionary"), key=SPELL_LEARN_KEY, label_visibility="collapsed",
+                      on_change=_learn_word)
+    components.html(editor_html(keys, spell=spell), height=0)
 
 
 def render_progress_css():
@@ -2868,6 +2974,7 @@ def view_settings():
                             save_config(config)
 
                             feedback_message = _("Storage location updated. Please restart the application for the changes to take effect.")
+                            feedback_type = 'success'
 
                             if move_data and can_move:
                                 try:
@@ -2876,9 +2983,14 @@ def view_settings():
                                 except Exception as e:
                                     st.error(_("Error moving data: {error}").format(error=e))
                                     feedback_message = None # Prevent navigation on error
+                                else:
+                                    problem = _move_known_words(current_path, safe_path)
+                                    if problem:
+                                        feedback_message += " " + problem
+                                        feedback_type = 'error'
 
                             if feedback_message:
-                                set_feedback(feedback_message)
+                                set_feedback(feedback_message, feedback_type)
                                 st.rerun()
 
     with _settings_section("report_format", _("Report Format")):

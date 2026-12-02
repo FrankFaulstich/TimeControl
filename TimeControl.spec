@@ -53,6 +53,7 @@ hiddenimports = [
     'tt.filelock',
     'tt.gc_freeze',
     'tt.markdown_editor',
+    'tt.known_words',
     'tt.task_calendar',
     'tt.task_order',
     'tt.task_progress',

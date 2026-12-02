@@ -58,6 +58,24 @@ So at every marker the overlay set the rest of the line a little differently
 from the textarea, and the caret drifted off the text it was typing into.
 Both therefore have kerning and ligatures turned off: every character then
 takes the same room in each, whatever its neighbours.
+
+THE SPELL CHECK
+---------------
+Issue #688. Every word the user's own list of known words does not hold is
+underlined - by the overlay, with a wavy line, which like the colours moves
+nothing. The list is tt/known_words.py's, one per language the interface
+comes in, and it starts empty: the user adds a word with a right click on it,
+to the language it belongs to. The same menu offers the known words that are
+one or two letters away, grouped by language, the interface's own first.
+
+Code, web and mail addresses, and the Markdown markers are not checked, nor
+are single letters or anything that touches a digit.
+
+The list comes from Python with every redraw. A word added on the page goes
+back the only way a page can reach Python - through a Streamlit text field
+the user never sees, whose value Streamlit sends with the redraw it starts -
+and is written into the file there (render_markdown_editor() in
+sl/SL_Menu.py). Until the file brings it back, the page uses it already.
 """
 
 import json
@@ -241,38 +259,44 @@ function tcRun(text, cls) {
    enclosing keycap (U+20E3) is the start of an emoji, the keycap asterisk,
    and not a marker. Cut there, the overlay drew a bare asterisk and a box
    where the textarea draws one keycap, and everything after it on the line
-   was out of step with the caret. Hence the lookahead on the two openers. */
-var TC_INLINE = /(`+)([\s\S]*?)\1|(\*\*|__)(?![\uFE0E\uFE0F\u20E3])([\s\S]+?)\3|(~~)([\s\S]+?)\5|([*_])(?![\uFE0E\uFE0F\u20E3])([^*_\n]+?)\7|(\[)([^\]\n]*)(\]\()([^)\n]*)(\))/g;
+   was out of step with the caret. Hence the lookahead on the two openers.
+
+   An underscore inside a word marks nothing, as in CommonMark and in the
+   preview: snake_case and an address with two underscores in it are not
+   emphasis - and so not checked piece by piece as words (issue #688).
+   Hence the lookbehind on the underscore openers and the lookahead after
+   their closers. */
+var TC_INLINE = /(`+)([\s\S]*?)\1|(\*\*|(?<![\p{L}\p{N}_])__)(?![\uFE0E\uFE0F\u20E3])([\s\S]+?)\3(?!(?<=_)[\p{L}\p{N}])|(~~)([\s\S]+?)\5|(\*|(?<![\p{L}\p{N}_])_)(?![\uFE0E\uFE0F\u20E3])([^*_\n]+?)\7(?!(?<=_)[\p{L}\p{N}])|(\[)([^\]\n]*)(\]\()([^)\n]*)(\))/gu;
 
 /* Inline markup, on one line, as a string of <span>s.
 
    Markers get their own class so they can be dimmed: what is wanted at a
    glance is the text, with the asterisks and brackets fading into the
    background rather than competing with it. */
-function tcInline(line) {
+function tcInline(line, index) {
   var out = "";
   var at = 0;
   var m;
   TC_INLINE.lastIndex = 0;
   while ((m = TC_INLINE.exec(line)) !== null) {
     if (m.index > at) {
-      out += tcRun(line.slice(at, m.index), "");
+      out += tcSpellRun(line.slice(at, m.index), "", index);
     }
     if (m[1] !== undefined) {
       out += tcRun(m[1], "tcm") + tcRun(m[2], "tcc") + tcRun(m[1], "tcm");
     } else if (m[3] !== undefined) {
-      out += tcRun(m[3], "tcm") + tcRun(m[4], "tcb") + tcRun(m[3], "tcm");
+      out += tcRun(m[3], "tcm") + tcSpellRun(m[4], "tcb", index) + tcRun(m[3], "tcm");
     } else if (m[5] !== undefined) {
-      out += tcRun(m[5], "tcm") + tcRun(m[6], "tcs") + tcRun(m[5], "tcm");
+      out += tcRun(m[5], "tcm") + tcSpellRun(m[6], "tcs", index) + tcRun(m[5], "tcm");
     } else if (m[7] !== undefined) {
-      out += tcRun(m[7], "tcm") + tcRun(m[8], "tci") + tcRun(m[7], "tcm");
+      out += tcRun(m[7], "tcm") + tcSpellRun(m[8], "tci", index) + tcRun(m[7], "tcm");
     } else {
-      out += tcRun(m[9], "tcm") + tcRun(m[10], "tcl") + tcRun(m[11], "tcm")
+      out += tcRun(m[9], "tcm") + tcSpellRun(m[10], "tcl", index) + tcRun(m[11], "tcm")
            + tcRun(m[12], "tcu") + tcRun(m[13], "tcm");
     }
     at = m.index + m[0].length;
   }
-  return out + tcRun(line.slice(at), "");
+  return out + tcSpellRun(line.slice(at), "", index);
 }
 
 /* The whole note, marked up line by line.
@@ -281,8 +305,12 @@ function tcInline(line) {
    note is edited while it is half-written, and a construction that spans
    lines is as often unfinished as it is wrong. The one exception is the
    fenced code block, which is too useful to leave out and can be followed
-   with a single flag. */
-function tcHighlight(text) {
+   with a single flag.
+
+   `index` is the spell check's, from tcKnownIndex(), or nothing for no spell
+   check: the words it does not know are wrapped in a span of their own, so
+   they can be underlined. Code, addresses and the markers are not checked. */
+function tcHighlight(text, index) {
   var fenced = false;
   var lines = text.split("\n").map(function (line) {
     var fence = line.match(/^([ \t]*)(```+|~~~+)([\s\S]*)$/);
@@ -297,7 +325,7 @@ function tcHighlight(text) {
     var heading = line.match(/^([ \t]*)(#{1,6})([ \t]+)([\s\S]*)$/);
     if (heading) {
       return tcRun(heading[1], "") + tcRun(heading[2] + heading[3], "tcm")
-           + tcRun(heading[4], "tch");
+           + tcSpellRun(heading[4], "tch", index);
     }
     if (/^[ \t]*(?:[-*_][ \t]*){3,}$/.test(line) && line.trim() !== "") {
       return tcRun(line, "tcm");
@@ -305,16 +333,225 @@ function tcHighlight(text) {
     var marker = tcListMarker(line);
     if (marker) {
       var rest = marker.kind === "quote"
-        ? '<span class="tcq">' + tcInline(marker.body) + "</span>"
-        : tcInline(marker.body);
+        ? '<span class="tcq">' + tcInline(marker.body, index) + "</span>"
+        : tcInline(marker.body, index);
       return tcRun(marker.prefix, "tcm") + rest;
     }
-    return tcInline(line);
+    return tcInline(line, index);
   });
   /* A trailing empty line has no height of its own; without this the
      overlay ends a line short of the textarea and the last line of a long
      note scrolls out of step. */
   return lines.join("\n") + "\n";
+}
+
+/* ---- the spell check (issue #688) -------------------------------------- */
+
+/* What is checked: runs of letters, with apostrophes inside a word. A run
+   that touches a digit or an underscore belongs to something else - a
+   version number, an identifier - and is left alone, and so is everything
+   inside a web or mail address. A word starts at a letter, so the selector
+   an emoji carries (U+FE0F) stays with the emoji. And it is checked only if
+   it is one by tt/known_words.py's rule (tcIsWord()), so that a word offered
+   for the list is one the list takes; a test keeps the two in step. */
+var TC_WORDISH = /[\p{L}\p{M}\p{N}_'\u2019]+/gu;
+var TC_MAX_WORD = 64;     /* known_words.MAX_LENGTH */
+var TC_WORD = /^\p{L}\p{M}*(?:\p{L}\p{M}*|['\u2019](?=\p{L}))*$/u;
+
+/* Whether something is a word by the rule tt/known_words.py stores by: a
+   letter, then letters and their marks, with apostrophes inside it, and no
+   longer than a word gets. */
+function tcIsWord(word) {
+  word = word.normalize("NFC");
+  return TC_WORD.test(word) && Array.from(word).length <= TC_MAX_WORD;
+}
+var TC_ADDRESS = /(?:https?:\/\/|www\.)\S+|[^\s@]+@[^\s@]+\.[^\s@]+/gi;
+
+function tcWords(text) {
+  var skip = [];
+  var m;
+  TC_ADDRESS.lastIndex = 0;
+  while ((m = TC_ADDRESS.exec(text)) !== null) {
+    skip.push([m.index, m.index + m[0].length]);
+  }
+  var words = [];
+  TC_WORDISH.lastIndex = 0;
+  while ((m = TC_WORDISH.exec(text)) !== null) {
+    var chunk = m[0];
+    /* A chunk with a digit or an underscore in it is no word by the rule
+       below, and so is left alone as a whole. */
+    var lead = chunk.match(/^[\p{M}'\u2019]*/u)[0].length;
+    var core = chunk.slice(lead).replace(/['\u2019]+$/, "");
+    /* One letter is an initial, a variable, the "a" of English - nothing a
+       list of words is for. */
+    if (Array.from(core).length < 2 || !tcIsWord(core)) {
+      continue;
+    }
+    var start = m.index + lead;
+    var end = start + core.length;
+    if (skip.some(function (s) { return start < s[1] && end > s[0]; })) {
+      continue;
+    }
+    words.push({word: core, start: start, end: end});
+  }
+  return words;
+}
+
+/* The known words, by language, made quick to look up. */
+function tcKnownIndex(known) {
+  var index = {};
+  Object.keys(known || {}).forEach(function (language) {
+    var exact = new Set();
+    var lower = new Set();
+    var upper = new Set();
+    (known[language] || []).forEach(function (word) {
+      exact.add(word);
+      upper.add(tcShout(word));
+      if (word === word.toLowerCase()) {
+        lower.add(word);
+      }
+    });
+    index[language] = {exact: exact, lower: lower, upper: upper};
+  });
+  return index;
+}
+
+/* A word in capitals, one way: a sharp s in capitals is written SS, ẞ, or
+   left small - "STRASSE", "STRAẞE", "STRAßE" - and all three are one. */
+function tcShout(word) {
+  return word.replace(/\u1E9E/g, "SS").toUpperCase();
+}
+
+/* Whether a word is written in capitals, a small sharp s allowed. */
+function tcIsShouting(word) {
+  var rest = word.replace(/\u00DF/g, "");
+  return rest === rest.toUpperCase() && rest !== rest.toLowerCase();
+}
+
+/* Whether any language knows the word. A word stored in lower case also
+   covers the forms a sentence gives it - a capital first, or all capitals;
+   one stored with a capital covers only itself and its capitals - "Weg"
+   being known does not make "weg" right, nor "mORGEN" "morgen". */
+function tcIsKnown(index, word) {
+  /* One way of writing each letter, as tt/known_words.py stores them. */
+  word = word.normalize("NFC");
+  var lower = word.toLowerCase();
+  var letters = Array.from(lower);
+  var capitalised = letters[0].toUpperCase() + letters.slice(1).join("");
+  var shouting = tcIsShouting(word);
+  var shout = tcShout(word);
+  return Object.keys(index).some(function (language) {
+    var entry = index[language];
+    return entry.exact.has(word)
+      || (entry.lower.has(lower) && (word === lower || word === capitalised || shouting))
+      || (shouting && entry.upper.has(shout));
+  });
+}
+
+/* A run of text as tcRun() would give it, with every word the index does
+   not know in a span of its own. Without an index it is tcRun() itself.
+   Only spans are added: the text, and so where each character sits, is the
+   textarea's. */
+function tcSpellRun(text, cls, index) {
+  if (!index) {
+    return tcRun(text, cls);
+  }
+  var out = "";
+  var at = 0;
+  tcWords(text).forEach(function (found) {
+    if (tcIsKnown(index, found.word)) {
+      return;
+    }
+    out += tcEscape(text.slice(at, found.start))
+         + '<span class="tcx">' + tcEscape(found.word) + "</span>";
+    at = found.end;
+  });
+  out += tcEscape(text.slice(at));
+  return cls ? '<span class="' + cls + '">' + out + "</span>" : out;
+}
+
+/* How many single-letter edits apart two words are - an insertion, a
+   deletion, a substitution, or two neighbours swapped. Gives up as soon as
+   the answer is past `limit`, which is all the suggestions need to know. */
+function tcDistance(a, b, limit) {
+  if (Math.abs(a.length - b.length) > limit) {
+    return limit + 1;
+  }
+  var before = null;
+  var previous = [];
+  for (var j = 0; j <= b.length; j++) {
+    previous.push(j);
+  }
+  for (var i = 1; i <= a.length; i++) {
+    var current = [i];
+    var best = i;
+    for (j = 1; j <= b.length; j++) {
+      var cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      var value = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        value = Math.min(value, before[j - 2] + 1);
+      }
+      current.push(value);
+      best = Math.min(best, value);
+    }
+    if (best > limit) {
+      return limit + 1;
+    }
+    before = previous;
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/* A suggestion written the way the word it replaces was: in capitals if
+   that was, with a capital first letter if that had one. A word stored
+   with capitals of its own - a German noun, a name - keeps them. */
+function tcMatchCase(word, suggestion) {
+  if (suggestion !== suggestion.toLowerCase()) {
+    return suggestion;
+  }
+  if (word.length > 1 && tcIsShouting(word)) {
+    return suggestion.toUpperCase();
+  }
+  var first = word.charAt(0);
+  if (first !== first.toLowerCase()) {
+    return suggestion.charAt(0).toUpperCase() + suggestion.slice(1);
+  }
+  return suggestion;
+}
+
+/* What to offer in place of a word, by language: for each language in
+   `order` that has any, its known words at most one edit away (two, for a
+   word of five letters or more), the nearest first, at most `most` of
+   them. */
+function tcSuggest(known, word, order, most) {
+  var lowered = word.normalize("NFC").toLowerCase();
+  var limit = Array.from(lowered).length <= 4 ? 1 : 2;
+  var groups = [];
+  (order || []).forEach(function (language) {
+    var found = [];
+    ((known || {})[language] || []).forEach(function (candidate) {
+      var distance = tcDistance(lowered, candidate.toLowerCase(), limit);
+      if (distance <= limit) {
+        found.push({word: tcMatchCase(word, candidate), distance: distance});
+      }
+    });
+    found.sort(function (x, y) {
+      var a = x.word.toLowerCase();
+      var b = y.word.toLowerCase();
+      return x.distance - y.distance || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    var words = [];
+    found.forEach(function (item) {
+      if (item.word !== word && words.indexOf(item.word) < 0) {
+        words.push(item.word);
+      }
+    });
+    if (words.length) {
+      groups.push({language: language, words: words.slice(0, most || 5)});
+    }
+  });
+  return groups;
 }
 """
 
@@ -327,6 +564,10 @@ function tcHighlight(text) {
 _WIRING_JS = r"""
 (function () {
   var KEYS = __KEYS__;
+  var SPELL = __SPELL__;
+  /* The frame's own document, which the listeners it adds belong to; see
+     aliveFrom(). */
+  var OWN = typeof document !== "undefined" ? document : null;
   var doc, win;
   try {
     doc = window.parent.document;
@@ -340,15 +581,13 @@ _WIRING_JS = r"""
     return;
   }
 
+  /* Brought up to date by every frame, not only made by the first: the
+     page outlives the server - an update restarts it, and the tab connects
+     again without loading anew - and a sheet left from the version before
+     would lack whatever this one added (the spell check's, issue #688). */
   function styleSheet() {
-    var existing = doc.getElementById("tc-md-editor-style");
-    if (existing) {
-      return;
-    }
     var dark = isDark();
-    var css = doc.createElement("style");
-    css.id = "tc-md-editor-style";
-    css.textContent = [
+    var rules = [
       ".tc-md-overlay {",
       "  position: absolute; inset: 0; overflow: hidden;",
       "  pointer-events: none; z-index: 0;",
@@ -382,9 +621,35 @@ _WIRING_JS = r"""
       ".tcq { color: " + (dark ? "#9fb0c9" : "#5a6b84") + "; }",
       ".tcl { color: " + (dark ? "#7fb2ff" : "#1f5fd0") + "; }",
       ".tcu { color: " + (dark ? "#7b8494" : "#9aa0aa") + ";",
-      "  text-decoration: underline; }"
+      "  text-decoration: underline; }",
+      /* A word the spell check does not know. A line under it changes
+         nothing about where any character sits, so the overlay and the
+         textarea stay in step. */
+      ".tcx { text-decoration: underline wavy " + (dark ? "#ff6b6b" : "#d93636") + ";",
+      "  text-decoration-skip-ink: none; }",
+      ".tc-spell-menu { position: fixed; z-index: 100000; min-width: 12em;",
+      "  max-height: 60vh; overflow-y: auto; padding: 4px 0;",
+      "  font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;",
+      "  background: " + (dark ? "#262730" : "#ffffff") + ";",
+      "  color: " + (dark ? "#fafafa" : "#31333f") + ";",
+      "  border: 1px solid " + (dark ? "#4a4c58" : "#d6d6d9") + ";",
+      "  border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,0.25); }",
+      ".tc-spell-head { padding: 4px 12px 2px; font-size: 12px; opacity: 0.65; }",
+      ".tc-spell-item { padding: 3px 12px 3px 20px; cursor: pointer; }",
+      ".tc-spell-item:hover { background: " + (dark ? "#3a3c48" : "#eef1f8") + "; }",
+      ".tc-spell-none { padding: 3px 12px 3px 20px; opacity: 0.65; font-style: italic; }",
+      ".tc-spell-sep { margin: 4px 0; border-top: 1px solid " +
+        (dark ? "#4a4c58" : "#e3e3e6") + "; }"
     ].join("\n");
-    doc.head.appendChild(css);
+    var css = doc.getElementById("tc-md-editor-style");
+    if (!css) {
+      css = doc.createElement("style");
+      css.id = "tc-md-editor-style";
+      css.textContent = rules;
+      doc.head.appendChild(css);
+    } else if (css.textContent !== rules) {
+      css.textContent = rules;
+    }
   }
 
   /* Which of the two palettes to use. Read from what is actually painted
@@ -448,7 +713,7 @@ _WIRING_JS = r"""
     if (!overlay) {
       return;
     }
-    overlay.innerHTML = tcHighlight(area.value);
+    overlay.innerHTML = tcHighlight(area.value, win.tcSpellIndex || null);
     overlay.scrollTop = area.scrollTop;
     overlay.scrollLeft = area.scrollLeft;
   }
@@ -474,19 +739,6 @@ _WIRING_JS = r"""
     /* The glyphs go, the caret stays. */
     area.style.setProperty("caret-color", area.tcInk, "important");
     area.style.setProperty("color", "transparent", "important");
-    area.addEventListener("scroll", function () { paint(area); });
-    area.addEventListener("input", function () { paint(area); });
-    if (win.ResizeObserver) {
-      /* Fires once as soon as it is watching, and again whenever the room
-         for the text changes - a scrollbar appearing as the note grows, or
-         going again as it shrinks. */
-      new win.ResizeObserver(function (entries) {
-        var box = entries && entries[0] && entries[0].contentRect;
-        copyMetrics(area, overlay, box ? box.width : undefined);
-        paint(area);
-      }).observe(area);
-    }
-    paint(area);
   }
 
   /* Carries out one of the answers from the pure half. */
@@ -503,6 +755,184 @@ _WIRING_JS = r"""
     }
     paint(area);
     return true;
+  }
+
+  /* ---- the spell check (issue #688) ------------------------------------
+
+     The known words come from Python with every redraw, in SPELL. They are
+     kept on the page's window, with the index built from them, so that the
+     fields this script attached on an earlier redraw - through the very
+     same functions, which their listeners still hold - check against the
+     newest list. A word added here is used at once, before the redraw that
+     brings it back from the file. */
+  function spellKnown() {
+    var known = {};
+    var spell = win.tcSpell;
+    Object.keys(spell.known).forEach(function (language) {
+      known[language] = spell.known[language].slice();
+    });
+    (win.tcSpellAdded || []).forEach(function (added) {
+      if (known[added.language] && known[added.language].indexOf(added.word) < 0) {
+        known[added.language].push(added.word);
+      }
+    });
+    return known;
+  }
+
+  function spellUpdate() {
+    win.tcSpellIndex = win.tcSpell ? tcKnownIndex(spellKnown()) : null;
+    doc.querySelectorAll("textarea[data-tc-md-editor]").forEach(function (area) {
+      if (area.tcRepaint) {
+        area.tcRepaint();
+      }
+    });
+  }
+
+  function closeMenu() {
+    var open = doc.getElementById("tc-spell-menu");
+    if (open) {
+      open.remove();
+    }
+  }
+
+  /* Hands a word to Python, which writes it into the file. Through a text
+     field Streamlit draws for the purpose and the page never shows: a
+     script in the page has no other way to reach Python, and a field's
+     value is what Streamlit already sends with a redraw. Its value is set
+     the way React notices a change, and then the field is "left" - which is
+     when Streamlit's text field hands over a changed value. Enter does the
+     same, and is sent as well, in case leaving is ever not enough. */
+  function learn(area, language, word) {
+    win.tcSpellAdded = (win.tcSpellAdded || []).concat(
+      [{language: language, word: word.normalize("NFC")}]);
+    spellUpdate();
+    var spell = win.tcSpell;
+    var selector = ".st-key-" + (win.CSS && win.CSS.escape
+      ? win.CSS.escape(spell.learnKey) : spell.learnKey) + " input";
+    var input = doc.querySelector(selector);
+    if (!input) {
+      return;     /* still used for as long as the page is open */
+    }
+    /* The note first: a redraw while it has typing Streamlit has not been
+       given yet would not carry it. Leaving the field gives it over. */
+    area.blur();
+    var setter = Object.getOwnPropertyDescriptor(
+      win.HTMLInputElement.prototype, "value").set;
+    /* Every word added and not yet back from the file, not only this one:
+       Streamlit keeps only the newest value of a field when two redraws
+       are asked for before the first has begun, and the older word would
+       be lost with it. Adding a word twice changes nothing. */
+    setter.call(input, JSON.stringify({words: win.tcSpellAdded, at: Date.now()}));
+    input.dispatchEvent(new win.Event("input", {bubbles: true}));
+    input.dispatchEvent(new win.FocusEvent("focusout", {bubbles: true}));
+    input.dispatchEvent(new win.KeyboardEvent("keypress", {
+      key: "Enter", code: "Enter", keyCode: 13, charCode: 13, which: 13,
+      bubbles: true}));
+  }
+
+  function menuEntry(menu, cls, text, action) {
+    var entry = doc.createElement("div");
+    entry.className = cls;
+    entry.textContent = text;
+    if (action) {
+      /* Pressing an entry must not take the focus from the note: the
+         replacement is typed into it. */
+      entry.addEventListener("mousedown", function (event) {
+        event.preventDefault();
+      });
+      entry.addEventListener("click", function (event) {
+        event.preventDefault();
+        closeMenu();
+        action();
+      });
+    }
+    menu.appendChild(entry);
+  }
+
+  function openMenu(area, word, start, x, y) {
+    closeMenu();
+    var spell = win.tcSpell;
+    var labels = spell.labels;
+    var menu = doc.createElement("div");
+    menu.id = "tc-spell-menu";
+    menu.className = "tc-spell-menu";
+    menu.style.position = "fixed";
+    menu.style.zIndex = "100000";
+    /* Its entries listen from this frame; see aliveFrom(). */
+    menu.tcOwner = OWN;
+    menu.setAttribute("role", "menu");
+    var groups = tcSuggest(spellKnown(), word, spell.order, 5);
+    if (!groups.length) {
+      menuEntry(menu, "tc-spell-none", labels.none);
+    }
+    groups.forEach(function (group) {
+      menuEntry(menu, "tc-spell-head", labels.names[group.language] || group.language);
+      group.words.forEach(function (suggestion) {
+        menuEntry(menu, "tc-spell-item", suggestion, function () {
+          if (!area.isConnected
+              || area.value.slice(start, start + word.length) !== word) {
+            return;     /* the note changed under the menu */
+          }
+          area.focus();
+          apply(area, {select: [start, start + word.length], insert: suggestion,
+                       caret: start + suggestion.length});
+        });
+      });
+    });
+    menuEntry(menu, "tc-spell-sep", "");
+    menuEntry(menu, "tc-spell-head", labels.add);
+    spell.order.forEach(function (language) {
+      menuEntry(menu, "tc-spell-item", labels.names[language] || language,
+                function () { learn(area, language, word); });
+    });
+    doc.body.appendChild(menu);
+    /* Opened where the pointer is, and moved back in if it would run off
+       the window. */
+    var box = menu.getBoundingClientRect();
+    menu.style.left = Math.max(0, Math.min(x, win.innerWidth - box.width - 4)) + "px";
+    menu.style.top = Math.max(0, Math.min(y, win.innerHeight - box.height - 4)) + "px";
+  }
+
+  /* A right click on an underlined word opens the menu; anywhere else the
+     browser's own one, with Copy and Paste, as before - and so does a right
+     click into a selection of more than that word, which is there to be
+     copied. The word is found by where its underline is drawn: the overlay
+     knows where every word sits, the textarea does not tell. */
+  function onContextMenu(event) {
+    var area = event.currentTarget;
+    if (!win.tcSpell || !area.tcOverlay) {
+      return;
+    }
+    var hit = null;
+    area.tcOverlay.querySelectorAll(".tcx").forEach(function (span) {
+      if (hit) {
+        return;
+      }
+      Array.prototype.forEach.call(span.getClientRects(), function (rect) {
+        if (event.clientX >= rect.left && event.clientX <= rect.right
+            && event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          hit = span;
+        }
+      });
+    });
+    if (!hit) {
+      return;
+    }
+    var before = doc.createRange();
+    before.setStart(area.tcOverlay, 0);
+    before.setEndBefore(hit);
+    var start = before.toString().length;
+    var word = hit.textContent;
+    if (area.value.slice(start, start + word.length) !== word) {
+      return;     /* the overlay is behind the text; the browser's menu then */
+    }
+    var from = area.selectionStart;
+    var to = area.selectionEnd;
+    if (from !== to && area.value.slice(from, to).trim() !== word) {
+      return;
+    }
+    event.preventDefault();
+    openMenu(area, word, start, event.clientX, event.clientY);
   }
 
   function onKeyDown(event) {
@@ -545,24 +975,78 @@ _WIRING_JS = r"""
     if (sizes[key] && !area.style.height) {
       area.style.height = sizes[key];
     }
-    if (win.ResizeObserver) {
-      new win.ResizeObserver(function () {
-        if (area.style.height) {
-          sizes[key] = area.style.height;
-        }
-      }).observe(area);
+    if (!win.ResizeObserver) {
+      return;
     }
+    var size = new win.ResizeObserver(function () {
+      if (area.style.height) {
+        sizes[key] = area.style.height;
+      }
+    });
+    size.observe(area);
+    area.tcObservers.push(size);
+  }
+
+  /* Whether the listeners a field has came from a frame that is still
+     there. They do not outlive it: the browser stops calling a function
+     whose frame has been taken off the page, and Streamlit replaces this
+     frame whenever what it is given changes - as the known words do, the
+     moment one is added (issue #688). So a frame finding a field another
+     frame set up checks this, and takes the field over if that frame has
+     gone. */
+  function aliveFrom(owner) {
+    return !!(owner && owner.defaultView);
+  }
+
+  /* Everything a field listens with, from this frame, in place of what an
+     earlier frame left. */
+  function listen(area) {
+    (area.tcListeners || []).forEach(function (pair) {
+      area.removeEventListener(pair[0], pair[1]);
+    });
+    (area.tcObservers || []).forEach(function (observer) {
+      observer.disconnect();
+    });
+    var repaint = function () { paint(area); };
+    /* A changed note takes the menu with it: its suggestions were for the
+       word as it stood. */
+    var edited = function () { closeMenu(); paint(area); };
+    area.tcListeners = [["keydown", onKeyDown], ["contextmenu", onContextMenu],
+                        ["scroll", repaint], ["input", edited]];
+    area.tcListeners.forEach(function (pair) {
+      area.addEventListener(pair[0], pair[1]);
+    });
+    area.tcObservers = [];
+    area.tcRepaint = repaint;
+    area.tcOwner = OWN;
+    if (win.ResizeObserver) {
+      /* Fires once as soon as it is watching, and again whenever the room
+         for the text changes - a scrollbar appearing as the note grows, or
+         going again as it shrinks. */
+      var metrics = new win.ResizeObserver(function (entries) {
+        var box = entries && entries[0] && entries[0].contentRect;
+        copyMetrics(area, area.tcOverlay, box ? box.width : undefined);
+        paint(area);
+      });
+      metrics.observe(area);
+      area.tcObservers.push(metrics);
+    }
+    paint(area);
   }
 
   function attach(area, key) {
-    if (area.dataset.tcMdEditor) {
-      return;
+    if (area.dataset.tcMdEditor && aliveFrom(area.tcOwner)) {
+      return;     /* set up, by a frame that is still listening */
     }
-    area.dataset.tcMdEditor = "1";
     styleSheet();
-    area.addEventListener("keydown", onKeyDown);
-    overlayFor(area);
-    keepSize(area, key);
+    if (!area.dataset.tcMdEditor) {
+      area.dataset.tcMdEditor = "1";
+      overlayFor(area);
+    }
+    if (area.tcOverlay) {
+      listen(area);
+      keepSize(area, key);
+    }
   }
 
   function scan() {
@@ -575,29 +1059,96 @@ _WIRING_JS = r"""
     });
   }
 
+  /* The newest known words, from this redraw. A word added on the page
+     stays added until the file brings it back; one the file never brings -
+     its write went wrong - goes again with the next new page. */
+  styleSheet();
+  /* A menu a frame that has gone opened cannot be used: its entries listen
+     from there (see aliveFrom()). */
+  var stale = doc.getElementById("tc-spell-menu");
+  if (stale && !aliveFrom(stale.tcOwner)) {
+    stale.remove();
+  }
+  win.tcSpell = SPELL;
+  if (SPELL) {
+    win.tcSpellAdded = (win.tcSpellAdded || []).filter(function (added) {
+      return (SPELL.known[added.language] || []).indexOf(added.word) < 0;
+    });
+  }
+  spellUpdate();
+  /* What closes the menu: a click elsewhere, Escape, leaving the window.
+     Listened for from this frame once the frame that did it has gone, as
+     a field's own listeners are (see aliveFrom()). */
+  if (!aliveFrom(win.tcSpellMenuOwner)) {
+    (win.tcSpellMenuListeners || []).forEach(function (entry) {
+      if (entry[0].removeEventListener) {
+        entry[0].removeEventListener(entry[1], entry[2], true);
+      }
+    });
+    var outside = function (event) {
+      var open = doc.getElementById("tc-spell-menu");
+      if (open && !open.contains(event.target)) {
+        open.remove();
+      }
+    };
+    /* While the menu is open, Escape is the menu's, as with the browser's
+       own: it closes it and goes no further - the note's own Escape would
+       leave the note. Any other key closes the menu and goes on to the note. */
+    var escape = function (event) {
+      if (!doc.getElementById("tc-spell-menu")) {
+        return;
+      }
+      closeMenu();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    win.tcSpellMenuListeners = [[doc, "mousedown", outside], [doc, "keydown", escape],
+                                [win, "blur", closeMenu]];
+    win.tcSpellMenuListeners.forEach(function (entry) {
+      if (entry[0].addEventListener) {
+        entry[0].addEventListener(entry[1], entry[2], true);
+      }
+    });
+    win.tcSpellMenuOwner = OWN;
+  }
+
   scan();
   /* Streamlit rebuilds the page on every redraw, and a redraw happens
      whenever anything at all is clicked. Whatever it puts back has to be
-     found again. */
-  if (!win.tcMdEditorWatching) {
-    win.tcMdEditorWatching = true;
-    new win.MutationObserver(function () {
+     found again. The watching is done from a frame that is still there:
+     one whose frame has gone is replaced, and so are the scans of frames
+     that have gone, which could only set fields up with listeners that are
+     never called. */
+  if (!aliveFrom(win.tcMdEditorObserverOwner)) {
+    if (win.tcMdEditorObserver) {
+      win.tcMdEditorObserver.disconnect();
+    }
+    win.tcMdEditorObserver = new win.MutationObserver(function () {
       win.clearTimeout(win.tcMdEditorTimer);
       win.tcMdEditorTimer = win.setTimeout(function () {
-        (win.tcMdEditorScans || []).forEach(function (again) { again(); });
+        (win.tcMdEditorScans || []).forEach(function (again) {
+          if (aliveFrom(again.tcOwner)) {
+            again();
+          }
+        });
       }, 60);
-    }).observe(doc.body, {childList: true, subtree: true});
+    });
+    win.tcMdEditorObserver.observe(doc.body, {childList: true, subtree: true});
+    win.tcMdEditorObserverOwner = OWN;
   }
   win.tcMdEditorScans = (win.tcMdEditorScans || []).filter(function (fn) {
-    return fn.tcKeys !== JSON.stringify(KEYS);
+    return fn.tcKeys !== JSON.stringify(KEYS) && aliveFrom(fn.tcOwner);
   });
   scan.tcKeys = JSON.stringify(KEYS);
+  scan.tcOwner = OWN;
   win.tcMdEditorScans.push(scan);
 })();
 """
 
 
-def editor_script(keys, indent=INDENT):
+def editor_script(keys, indent=INDENT, spell=None):
     """
     The JavaScript that turns the named fields into Markdown editors.
 
@@ -605,6 +1156,12 @@ def editor_script(keys, indent=INDENT):
                  Streamlit writes each one into the page as a class,
                  ``st-key-<key>``, which is what the script looks for.
     :param indent: One level of indentation, for Tab.
+    :param spell: The spell check (issue #688), or None for none: a dict with
+                  "known" (the known words by language, see
+                  tt/known_words.py), "order" (the languages in the order the
+                  menu offers them), "labels" ("add", "none", and "names" by
+                  language) and "learnKey" (the key of the text field a new
+                  word is handed to Python through).
     :return: The script, without any surrounding <script> tag.
     :rtype: str
     """
@@ -620,10 +1177,14 @@ def editor_script(keys, indent=INDENT):
     pure = (_PURE_JS
             .replace('__INDENT__', indent.replace('\\', '\\\\').replace('"', '\\"'))
             .replace('__WIDTH__', str(len(indent))))
-    return pure + _WIRING_JS.replace('__KEYS__', embedded)
+    # The known words are the user's own, and anything at all can end up in
+    # them through an older or hand-edited file - hence the same escaping.
+    spelled = json.dumps(spell).replace('</', '<\\/')
+    return pure + (_WIRING_JS.replace('__KEYS__', embedded)
+                   .replace('__SPELL__', spelled))
 
 
-def editor_html(keys, indent=INDENT):
+def editor_html(keys, indent=INDENT, spell=None):
     """
     The same, wrapped for st.components.v1.html().
 
@@ -632,4 +1193,4 @@ def editor_html(keys, indent=INDENT):
              it does, it does to the page around it.
     :rtype: str
     """
-    return '<script>\n%s\n</script>' % editor_script(keys, indent)
+    return '<script>\n%s\n</script>' % editor_script(keys, indent, spell)

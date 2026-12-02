@@ -3267,3 +3267,25 @@ msgstr "Gilt für „Heutige Aufgaben“ und „Aufgabenplanung“. Die Gruppe m
 
 msgid "Project group settings saved."
 msgstr "Einstellungen für Projektgruppen gespeichert."
+
+msgid "Add to dictionary"
+msgstr "Zum Wörterbuch hinzufügen"
+
+msgid "No suggestions"
+msgstr "Keine Vorschläge"
+
+#, python-brace-format
+msgid "The word could not be added to the dictionary: {error}"
+msgstr "Das Wort konnte nicht zum Wörterbuch hinzugefügt werden: {error}"
+
+#, python-brace-format
+msgid "The dictionary {path} cannot be read, so the spell check is off: {error}"
+msgstr "Das Wörterbuch {path} kann nicht gelesen werden, deshalb ist die Rechtschreibprüfung aus: {error}"
+
+#, python-brace-format
+msgid "The dictionary could not be moved: {error}"
+msgstr "Das Wörterbuch konnte nicht verschoben werden: {error}"
+
+#, python-brace-format
+msgid "“{word}” cannot be added to the dictionary."
+msgstr "„{word}“ kann nicht zum Wörterbuch hinzugefügt werden."
