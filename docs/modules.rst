@@ -51,6 +51,12 @@ The Notes Editor
 .. automodule:: tt.markdown_editor
    :members:
 
+The Spell Check's Known Words
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: tt.known_words
+   :members:
+
 Task Presentation
 -----------------
 

@@ -3209,3 +3209,25 @@ msgstr "Platí pro „Dnešní úkoly“ a „Plánování úkolů“. Skupina s
 
 msgid "Project group settings saved."
 msgstr "Nastavení skupin projektů bylo uloženo."
+
+msgid "Add to dictionary"
+msgstr "Přidat do slovníku"
+
+msgid "No suggestions"
+msgstr "Žádné návrhy"
+
+#, python-brace-format
+msgid "The word could not be added to the dictionary: {error}"
+msgstr "Slovo se nepodařilo přidat do slovníku: {error}"
+
+#, python-brace-format
+msgid "The dictionary {path} cannot be read, so the spell check is off: {error}"
+msgstr "Slovník {path} nelze přečíst, proto je kontrola pravopisu vypnutá: {error}"
+
+#, python-brace-format
+msgid "The dictionary could not be moved: {error}"
+msgstr "Slovník se nepodařilo přesunout: {error}"
+
+#, python-brace-format
+msgid "“{word}” cannot be added to the dictionary."
+msgstr "„{word}“ nelze přidat do slovníku."
