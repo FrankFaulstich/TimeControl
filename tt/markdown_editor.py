@@ -76,6 +76,16 @@ back the only way a page can reach Python - through a Streamlit text field
 the user never sees, whose value Streamlit sends with the redraw it starts -
 and is written into the file there (render_markdown_editor() in
 sl/SL_Menu.py). Until the file brings it back, the page uses it already.
+
+THE WORD SUGGESTIONS
+--------------------
+Issue #689. While a word is typed, a list under it offers the known words it
+is the beginning of - once it has three letters, and only where the spell
+check reads, so not in code or in an address. The arrow keys pick one, Enter
+puts it in place of what was typed, and Escape closes the list. Until an
+arrow key has picked one, Enter is what it always is - a new line, or the
+next item of a list: a note is prose, and most lines end in a word that some
+longer one begins with.
 """
 
 import json
@@ -273,30 +283,33 @@ var TC_INLINE = /(`+)([\s\S]*?)\1|(\*\*|(?<![\p{L}\p{N}_])__)(?![\uFE0E\uFE0F\u2
    Markers get their own class so they can be dimmed: what is wanted at a
    glance is the text, with the asterisks and brackets fading into the
    background rather than competing with it. */
-function tcInline(line, index) {
+function tcInline(line, index, probe, from) {
   var out = "";
   var at = 0;
   var m;
   TC_INLINE.lastIndex = 0;
   while ((m = TC_INLINE.exec(line)) !== null) {
     if (m.index > at) {
-      out += tcSpellRun(line.slice(at, m.index), "", index);
+      out += tcSpellRun(line.slice(at, m.index), "", index, probe, from + at);
     }
     if (m[1] !== undefined) {
       out += tcRun(m[1], "tcm") + tcRun(m[2], "tcc") + tcRun(m[1], "tcm");
     } else if (m[3] !== undefined) {
-      out += tcRun(m[3], "tcm") + tcSpellRun(m[4], "tcb", index) + tcRun(m[3], "tcm");
+      out += tcRun(m[3], "tcm") + tcSpellRun(m[4], "tcb", index, probe, from + m.index + m[3].length)
+           + tcRun(m[3], "tcm");
     } else if (m[5] !== undefined) {
-      out += tcRun(m[5], "tcm") + tcSpellRun(m[6], "tcs", index) + tcRun(m[5], "tcm");
+      out += tcRun(m[5], "tcm") + tcSpellRun(m[6], "tcs", index, probe, from + m.index + m[5].length)
+           + tcRun(m[5], "tcm");
     } else if (m[7] !== undefined) {
-      out += tcRun(m[7], "tcm") + tcSpellRun(m[8], "tci", index) + tcRun(m[7], "tcm");
+      out += tcRun(m[7], "tcm") + tcSpellRun(m[8], "tci", index, probe, from + m.index + m[7].length)
+           + tcRun(m[7], "tcm");
     } else {
-      out += tcRun(m[9], "tcm") + tcSpellRun(m[10], "tcl", index) + tcRun(m[11], "tcm")
-           + tcRun(m[12], "tcu") + tcRun(m[13], "tcm");
+      out += tcRun(m[9], "tcm") + tcSpellRun(m[10], "tcl", index, probe, from + m.index + m[9].length)
+           + tcRun(m[11], "tcm") + tcRun(m[12], "tcu") + tcRun(m[13], "tcm");
     }
     at = m.index + m[0].length;
   }
-  return out + tcSpellRun(line.slice(at), "", index);
+  return out + tcSpellRun(line.slice(at), "", index, probe, from + at);
 }
 
 /* The whole note, marked up line by line.
@@ -309,10 +322,18 @@ function tcInline(line, index) {
 
    `index` is the spell check's, from tcKnownIndex(), or nothing for no spell
    check: the words it does not know are wrapped in a span of their own, so
-   they can be underlined. Code, addresses and the markers are not checked. */
-function tcHighlight(text, index) {
+   they can be underlined. Code, addresses and the markers are not checked.
+
+   `probe`, if there is one, is {at: a position in the note}, and is given
+   the part the spell check reads that the position is in, as {text, start},
+   in `run` - for the word suggestions (issue #689), which are offered where
+   words are checked and nowhere else. */
+function tcHighlight(text, index, probe) {
   var fenced = false;
+  var from = 0;
   var lines = text.split("\n").map(function (line) {
+    var start = from;
+    from += line.length + 1;
     var fence = line.match(/^([ \t]*)(```+|~~~+)([\s\S]*)$/);
     if (fence) {
       fenced = !fenced;
@@ -325,19 +346,21 @@ function tcHighlight(text, index) {
     var heading = line.match(/^([ \t]*)(#{1,6})([ \t]+)([\s\S]*)$/);
     if (heading) {
       return tcRun(heading[1], "") + tcRun(heading[2] + heading[3], "tcm")
-           + tcSpellRun(heading[4], "tch", index);
+           + tcSpellRun(heading[4], "tch", index, probe,
+                        start + heading[1].length + heading[2].length + heading[3].length);
     }
     if (/^[ \t]*(?:[-*_][ \t]*){3,}$/.test(line) && line.trim() !== "") {
       return tcRun(line, "tcm");
     }
     var marker = tcListMarker(line);
     if (marker) {
+      var body = tcInline(marker.body, index, probe, start + marker.prefix.length);
       var rest = marker.kind === "quote"
-        ? '<span class="tcq">' + tcInline(marker.body, index) + "</span>"
-        : tcInline(marker.body, index);
+        ? '<span class="tcq">' + body + "</span>"
+        : body;
       return tcRun(marker.prefix, "tcm") + rest;
     }
-    return tcInline(line, index);
+    return tcInline(line, index, probe, start);
   });
   /* A trailing empty line has no height of its own; without this the
      overlay ends a line short of the textarea and the last line of a long
@@ -451,8 +474,12 @@ function tcIsKnown(index, word) {
 /* A run of text as tcRun() would give it, with every word the index does
    not know in a span of its own. Without an index it is tcRun() itself.
    Only spans are added: the text, and so where each character sits, is the
-   textarea's. */
-function tcSpellRun(text, cls, index) {
+   textarea's. `probe` and `from` are tcHighlight()'s: the probe is told of
+   this run, which starts at `from` in the note, if its position is in it. */
+function tcSpellRun(text, cls, index, probe, from) {
+  if (probe && probe.at >= from && probe.at <= from + text.length) {
+    probe.run = {text: text, start: from};
+  }
   if (!index) {
     return tcRun(text, cls);
   }
@@ -553,6 +580,101 @@ function tcSuggest(known, word, order, most) {
   });
   return groups;
 }
+
+/* ---- the word suggestions (issue #689) --------------------------------- */
+
+/* How many letters of a word have to be typed before anything is offered:
+   fewer begin too many words for a list of them to help. */
+var TC_COMPLETE_FROM = 3;
+
+/* The word the caret is at the end of, as {word, start, end} - or null when
+   it is not at the end of one, or in a part of the note the spell check does
+   not read: code, an address, a link's target. Whatever is a word to the
+   spell check (tcWords()) is one here. */
+function tcTypedAt(text, caret) {
+  var probe = {at: caret, run: null};
+  tcHighlight(text, null, probe);
+  var run = probe.run;
+  if (!run) {
+    return null;
+  }
+  var typed = null;
+  tcWords(run.text).forEach(function (found) {
+    if (run.start + found.end === caret) {
+      typed = {word: found.word, start: run.start + found.start, end: caret};
+    }
+  });
+  return typed;
+}
+
+/* The known words of every language in one list, by their capitals - the
+   order in which all the words that begin with the same letters stand
+   together, so tcComplete() finds them by halving rather than by reading
+   every word there is at every key. */
+function tcCompleteIndex(known) {
+  var all = [];
+  Object.keys(known || {}).forEach(function (language) {
+    (known[language] || []).forEach(function (word) {
+      all.push({word: word, shout: tcShout(word.normalize("NFC"))});
+    });
+  });
+  all.sort(function (a, b) {
+    return a.shout < b.shout ? -1 : a.shout > b.shout ? 1 : 0;
+  });
+  return all;
+}
+
+/* The known words a beginning goes on to, at most `most`, in the order of
+   the alphabet of `language` - the interface's: "Veränderung" before
+   "Vertrag" in German, "prahy" before "prach" in Czech. Capitals do not
+   count in finding them - "proj" finds "Projekt" - and each is written the
+   way the beginning was (tcMatchCase()): a beginning in capitals goes on in
+   capitals, whatever word it is, as the spell check reads it. Only longer
+   words: one that is no more than what was typed has nothing left to put
+   in. */
+function tcComplete(index, typed, most, language) {
+  var shouting = tcIsShouting(typed);
+  var prefix = tcShout(typed.normalize("NFC"));
+  var low = 0;
+  var high = index.length;
+  while (low < high) {
+    var middle = (low + high) >> 1;
+    if (index[middle].shout < prefix) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  var seen = new Set();
+  var found = [];
+  for (var i = low; i < index.length && index[i].shout.startsWith(prefix); i++) {
+    if (index[i].shout.length > prefix.length) {
+      var word = shouting ? index[i].word.toUpperCase() : tcMatchCase(typed, index[i].word);
+      if (!seen.has(word)) {
+        seen.add(word);
+        found.push(word);
+      }
+    }
+  }
+  found.sort(new Intl.Collator(language || undefined).compare);
+  return found.slice(0, most);
+}
+
+/* What the list under the caret offers: the word typed so far and where it
+   is, and the known words it begins, as {word, start, end, words} - or null
+   for no list. `index` is tcCompleteIndex()'s, `language` the interface's. */
+function tcCompletion(index, text, caret, most, language) {
+  var typed = tcTypedAt(text, caret);
+  if (!typed || (typed.word.match(/\p{L}/gu) || []).length < TC_COMPLETE_FROM) {
+    return null;
+  }
+  var words = tcComplete(index, typed.word, most, language);
+  if (!words.length) {
+    return null;
+  }
+  typed.words = words;
+  return typed;
+}
 """
 
 
@@ -639,7 +761,19 @@ _WIRING_JS = r"""
       ".tc-spell-item:hover { background: " + (dark ? "#3a3c48" : "#eef1f8") + "; }",
       ".tc-spell-none { padding: 3px 12px 3px 20px; opacity: 0.65; font-style: italic; }",
       ".tc-spell-sep { margin: 4px 0; border-top: 1px solid " +
-        (dark ? "#4a4c58" : "#e3e3e6") + "; }"
+        (dark ? "#4a4c58" : "#e3e3e6") + "; }",
+      /* The word suggestions (issue #689), in the menu's clothes. */
+      ".tc-complete { position: fixed; z-index: 100000; min-width: 8em;",
+      "  max-width: 24em; padding: 4px 0;",
+      "  font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;",
+      "  background: " + (dark ? "#262730" : "#ffffff") + ";",
+      "  color: " + (dark ? "#fafafa" : "#31333f") + ";",
+      "  border: 1px solid " + (dark ? "#4a4c58" : "#d6d6d9") + ";",
+      "  border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,0.25); }",
+      ".tc-complete-item { padding: 2px 12px; cursor: pointer; white-space: nowrap;",
+      "  overflow: hidden; text-overflow: ellipsis; }",
+      ".tc-complete-item:hover { background: " + (dark ? "#3a3c48" : "#eef1f8") + "; }",
+      ".tc-complete-item.tc-complete-on { background: " + (dark ? "#3d5a99" : "#d4e0fa") + "; }"
     ].join("\n");
     var css = doc.getElementById("tc-md-editor-style");
     if (!css) {
@@ -716,6 +850,11 @@ _WIRING_JS = r"""
     overlay.innerHTML = tcHighlight(area.value, win.tcSpellIndex || null);
     overlay.scrollTop = area.scrollTop;
     overlay.scrollLeft = area.scrollLeft;
+    /* The suggestions stay under their word, which may just have moved. */
+    var list = completionFor(area);
+    if (list) {
+      place(list);
+    }
   }
 
   function overlayFor(area) {
@@ -741,13 +880,21 @@ _WIRING_JS = r"""
     area.style.setProperty("color", "transparent", "important");
   }
 
-  /* Carries out one of the answers from the pure half. */
+  /* Carries out one of the answers from the pure half. What it puts in was
+     not typed, so it offers no suggestions (see typing()) - not the ones
+     for the word a suggestion has just completed, nor any for the last word
+     of lines Tab has moved. */
   function apply(area, action) {
     if (!action) {
       return false;
     }
     area.setSelectionRange(action.select[0], action.select[1]);
-    doc.execCommand("insertText", false, action.insert);
+    area.tcApplying = true;
+    try {
+      doc.execCommand("insertText", false, action.insert);
+    } finally {
+      area.tcApplying = false;
+    }
     if (action.selectAfter) {
       area.setSelectionRange(action.selectAfter[0], action.selectAfter[1]);
     } else if (typeof action.caret === "number") {
@@ -780,7 +927,11 @@ _WIRING_JS = r"""
   }
 
   function spellUpdate() {
-    win.tcSpellIndex = win.tcSpell ? tcKnownIndex(spellKnown()) : null;
+    var known = win.tcSpell ? spellKnown() : null;
+    win.tcSpellIndex = known ? tcKnownIndex(known) : null;
+    /* The word suggestions offer the same words (issue #689). */
+    win.tcCompleteIndex = known ? tcCompleteIndex(known) : null;
+    closeCompletion();
     doc.querySelectorAll("textarea[data-tc-md-editor]").forEach(function (area) {
       if (area.tcRepaint) {
         area.tcRepaint();
@@ -851,6 +1002,7 @@ _WIRING_JS = r"""
 
   function openMenu(area, word, start, x, y) {
     closeMenu();
+    closeCompletion();
     var spell = win.tcSpell;
     var labels = spell.labels;
     var menu = doc.createElement("div");
@@ -935,8 +1087,227 @@ _WIRING_JS = r"""
     openMenu(area, word, start, event.clientX, event.clientY);
   }
 
+  /* ---- the word suggestions (issue #689) -------------------------------
+
+     A list under the word being typed, in the page like the menu. It is
+     made afresh at every key that types, and holds what it was made for:
+     the field (tcArea), the word and where it is, and the words offered
+     (tcTyped), and which of them the arrow keys have picked (tcPicked, -1
+     for none). Most is how many it offers. */
+  var MOST = 6;
+
+  function closeCompletion() {
+    var open = doc.getElementById("tc-complete");
+    if (open) {
+      open.remove();
+    }
+  }
+
+  /* The list, if one is open under this field. */
+  function completionFor(area) {
+    var open = doc.getElementById("tc-complete");
+    return open && open.tcArea === area ? open : null;
+  }
+
+  /* Where a character of the note is drawn: in the overlay, which holds the
+     same text in the same place - the textarea does not tell. */
+  function charRect(overlay, offset) {
+    var walker = doc.createTreeWalker(overlay, 4 /* NodeFilter.SHOW_TEXT */);
+    var at = 0;
+    var node;
+    while ((node = walker.nextNode())) {
+      var length = node.nodeValue.length;
+      if (offset < at + length) {
+        var range = doc.createRange();
+        var within = offset - at;
+        range.setStart(node, within);
+        range.setEnd(node, within + String.fromCodePoint(node.nodeValue.codePointAt(within)).length);
+        var rects = range.getClientRects();
+        return rects.length ? rects[0] : null;
+      }
+      at += length;
+    }
+    return null;
+  }
+
+  /* Puts the list under the beginning of its word, or above it where there
+     is no room below; closes it once the word is out of sight. */
+  function place(list) {
+    var area = list.tcArea;
+    var overlay = area.tcOverlay;
+    if (!area.isConnected || !overlay) {
+      closeCompletion();
+      return;
+    }
+    /* The overlay follows the textarea's scrolling when the textarea says it
+       has scrolled, which may be after this is asked. */
+    overlay.scrollTop = area.scrollTop;
+    overlay.scrollLeft = area.scrollLeft;
+    var at = charRect(overlay, list.tcTyped.start);
+    /* In sight is inside the field and inside the window: when the page
+       scrolls, the field and its word go together. */
+    var field = area.getBoundingClientRect();
+    var seenTop = Math.max(field.top, 0);
+    var seenBottom = Math.min(field.bottom, win.innerHeight);
+    if (!at || at.bottom <= seenTop || at.top >= seenBottom) {
+      closeCompletion();
+      return;
+    }
+    var box = list.getBoundingClientRect();
+    var top = at.bottom + 2;
+    if (top + box.height > win.innerHeight - 4 && at.top - box.height - 2 >= 0) {
+      top = at.top - box.height - 2;
+    }
+    list.style.left = Math.max(0, Math.min(at.left, win.innerWidth - box.width - 4)) + "px";
+    list.style.top = Math.max(0, top) + "px";
+  }
+
+  /* Whether the list still belongs where the caret is: at the end of the
+     word it was made for, nothing selected, the word unchanged. */
+  function stillAt(list) {
+    var area = list.tcArea;
+    var typed = list.tcTyped;
+    return area.isConnected && area.selectionStart === typed.end
+      && area.selectionEnd === typed.end
+      && area.value.slice(typed.start, typed.end) === typed.word;
+  }
+
+  /* Opens the list for the word the caret is at the end of, if any known
+     word goes on from it. */
+  function suggest(area) {
+    closeCompletion();
+    if (!win.tcCompleteIndex || doc.activeElement !== area
+        || area.selectionStart !== area.selectionEnd) {
+      return;
+    }
+    var typed = tcCompletion(win.tcCompleteIndex, area.value, area.selectionEnd, MOST,
+                             (win.tcSpell.order || [])[0]);
+    if (!typed) {
+      return;
+    }
+    var list = doc.createElement("div");
+    list.id = "tc-complete";
+    list.className = "tc-complete";
+    list.style.position = "fixed";
+    list.style.zIndex = "100000";
+    list.setAttribute("role", "listbox");
+    /* Its entries listen from this frame; see aliveFrom(). */
+    list.tcOwner = OWN;
+    list.tcArea = area;
+    list.tcTyped = typed;
+    list.tcPicked = -1;
+    /* Pressing anywhere on the list - an entry, its edge - must not take the
+       focus from the note, which the word is put into. */
+    list.addEventListener("mousedown", function (event) {
+      event.preventDefault();
+    });
+    typed.words.forEach(function (word, at) {
+      var entry = doc.createElement("div");
+      entry.className = "tc-complete-item";
+      entry.textContent = word;
+      entry.setAttribute("role", "option");
+      entry.setAttribute("aria-selected", "false");
+      entry.addEventListener("click", function (event) {
+        event.preventDefault();
+        accept(list, at);
+      });
+      list.appendChild(entry);
+    });
+    doc.body.appendChild(list);
+    place(list);
+  }
+
+  /* The note has changed: the list follows what was typed - a letter more,
+     or one less while it is open - and goes with anything else. */
+  function typing(area, event) {
+    var kind = (event && event.inputType) || "";
+    if (area.tcApplying || (event && event.isComposing)) {
+      closeCompletion();
+    } else if (kind === "insertText" || kind === "insertCompositionText"
+               || kind === "insertFromComposition"
+               || (kind.indexOf("delete") === 0 && completionFor(area))) {
+      suggest(area);
+    } else {
+      closeCompletion();
+    }
+  }
+
+  /* Moves the pick one entry down or up, round from the last to the first. */
+  function pick(list, step) {
+    var entries = list.children;
+    var count = entries.length;
+    var picked = list.tcPicked < 0
+      ? (step > 0 ? 0 : count - 1)
+      : (list.tcPicked + step + count) % count;
+    Array.prototype.forEach.call(entries, function (entry, at) {
+      entry.classList.toggle("tc-complete-on", at === picked);
+      entry.setAttribute("aria-selected", at === picked ? "true" : "false");
+    });
+    list.tcPicked = picked;
+  }
+
+  /* Puts the word offered at `at` in place of what was typed of it. */
+  function accept(list, at) {
+    var area = list.tcArea;
+    var typed = list.tcTyped;
+    closeCompletion();
+    if (!stillAt(list)) {
+      return;     /* the note changed under the list */
+    }
+    area.focus();
+    var word = typed.words[at];
+    apply(area, {select: [typed.start, typed.end], insert: word,
+                 caret: typed.start + word.length});
+  }
+
+  /* The keys the list answers to while it is open. Whether one was. */
+  function completionKey(list, event) {
+    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey
+        || event.shiftKey) {
+      return false;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      pick(list, event.key === "ArrowDown" ? 1 : -1);
+      return true;
+    }
+    if (event.key === "Enter" && list.tcPicked >= 0) {
+      event.preventDefault();
+      accept(list, list.tcPicked);
+      return true;
+    }
+    if (event.key === "Escape") {
+      /* The list's, not the note's: the note's own Escape would leave it. */
+      event.preventDefault();
+      closeCompletion();
+      return true;
+    }
+    return false;
+  }
+
   function onKeyDown(event) {
     var area = event.currentTarget;
+    var list = completionFor(area);
+    if (list && !stillAt(list) && event.key !== "Escape") {
+      /* Left behind: the selection moved, or the note was drawn again, without
+         a key the list saw - Select All from the menu bar, say. Every key is
+         the note's again - but Escape, which still closes the list that is
+         shown and goes no further. */
+      closeCompletion();
+      list = null;
+    }
+    if (list && completionKey(list, event)) {
+      return;
+    }
+    if (list) {
+      /* Whatever else the key does, it may take the caret away from the
+         word - a key that types makes a new list before this looks. */
+      win.setTimeout(function () {
+        if (doc.getElementById("tc-complete") === list && !stillAt(list)) {
+          closeCompletion();
+        }
+      }, 0);
+    }
     if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
       return;     /* Ctrl+Enter still submits, and shortcuts still work */
     }
@@ -1009,10 +1380,29 @@ _WIRING_JS = r"""
     });
     var repaint = function () { paint(area); };
     /* A changed note takes the menu with it: its suggestions were for the
-       word as it stood. */
-    var edited = function () { closeMenu(); paint(area); };
+       word as it stood. The word suggestions follow the typing instead. */
+    var edited = function (event) { closeMenu(); paint(area); typing(area, event); };
+    /* A composition - an accent made with a dead key, a word from an input
+       method - offers nothing while it is under way, and the word it ends
+       in once it is done. */
+    var composed = function () { suggest(area); };
+    var left = function () {
+      if (completionFor(area)) {
+        closeCompletion();
+      }
+    };
+    /* A selection made without a key or a click - Select All from the menu
+       bar - takes the list with it. */
+    var selected = function () {
+      var list = completionFor(area);
+      if (list && !stillAt(list)) {
+        closeCompletion();
+      }
+    };
     area.tcListeners = [["keydown", onKeyDown], ["contextmenu", onContextMenu],
-                        ["scroll", repaint], ["input", edited]];
+                        ["scroll", repaint], ["input", edited],
+                        ["compositionend", composed], ["blur", left],
+                        ["select", selected]];
     area.tcListeners.forEach(function (pair) {
       area.addEventListener(pair[0], pair[1]);
     });
@@ -1064,7 +1454,8 @@ _WIRING_JS = r"""
      its write went wrong - goes again with the next new page. */
   styleSheet();
   /* A menu a frame that has gone opened cannot be used: its entries listen
-     from there (see aliveFrom()). */
+     from there (see aliveFrom()). A list of word suggestions goes in any
+     case, with spellUpdate() below: it was made from the words before. */
   var stale = doc.getElementById("tc-spell-menu");
   if (stale && !aliveFrom(stale.tcOwner)) {
     stale.remove();
@@ -1076,9 +1467,11 @@ _WIRING_JS = r"""
     });
   }
   spellUpdate();
-  /* What closes the menu: a click elsewhere, Escape, leaving the window.
-     Listened for from this frame once the frame that did it has gone, as
-     a field's own listeners are (see aliveFrom()). */
+  /* What closes the menu and the word suggestions: a click elsewhere,
+     Escape, leaving the window - and what keeps the suggestions under their
+     word while the page scrolls. Listened for from this frame once the
+     frame that did it has gone, as a field's own listeners are (see
+     aliveFrom()). */
   if (!aliveFrom(win.tcSpellMenuOwner)) {
     (win.tcSpellMenuListeners || []).forEach(function (entry) {
       if (entry[0].removeEventListener) {
@@ -1086,9 +1479,21 @@ _WIRING_JS = r"""
       }
     });
     var outside = function (event) {
-      var open = doc.getElementById("tc-spell-menu");
-      if (open && !open.contains(event.target)) {
-        open.remove();
+      ["tc-spell-menu", "tc-complete"].forEach(function (id) {
+        var open = doc.getElementById(id);
+        if (open && !open.contains(event.target)) {
+          open.remove();
+        }
+      });
+    };
+    var away = function () {
+      closeMenu();
+      closeCompletion();
+    };
+    var follow = function () {
+      var open = doc.getElementById("tc-complete");
+      if (open) {
+        place(open);
       }
     };
     /* While the menu is open, Escape is the menu's, as with the browser's
@@ -1105,7 +1510,8 @@ _WIRING_JS = r"""
       }
     };
     win.tcSpellMenuListeners = [[doc, "mousedown", outside], [doc, "keydown", escape],
-                                [win, "blur", closeMenu]];
+                                [win, "blur", away], [doc, "scroll", follow],
+                                [win, "resize", follow]];
     win.tcSpellMenuListeners.forEach(function (entry) {
       if (entry[0].addEventListener) {
         entry[0].addEventListener(entry[1], entry[2], true);
