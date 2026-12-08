@@ -50,23 +50,37 @@ that regardless of which server venv is under test.
 """
 
 import asyncio
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import traceback
 import tempfile
 import unittest
 import venv
+from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
-try:
-    from mcp import ClientSession
-    from mcp.client.stdio import stdio_client, StdioServerParameters
-    MCP_SDK_AVAILABLE = True
-except ImportError:
-    MCP_SDK_AVAILABLE = False
+# Skipped where mcp is not installed, and only there (issue #669). An mcp
+# that is installed and will not import is a fault - the way a Python
+# version that breaks it shows - and fails this module rather than
+# passing for one without it.
+MCP_SDK_AVAILABLE = importlib.util.find_spec('mcp') is not None
+if MCP_SDK_AVAILABLE:
+    try:
+        from mcp import ClientSession
+        from mcp.client.stdio import stdio_client, StdioServerParameters
+    except ImportError as broken:
+        # What went wrong goes into the message, frames and all, and the
+        # context is suppressed: Python 3.15's traceback, writing out a chain
+        # that leads to such an error, imports the broken package once more
+        # and fails with it, taking the whole test run down with no result
+        # at all. format_tb() only walks the frames.
+        raise ImportError('mcp is installed and does not import: %r\n%s'
+                          % (broken, ''.join(traceback.format_tb(broken.__traceback__)))) from None
 
 
 def _venv_python(venv_dir):
@@ -74,6 +88,15 @@ def _venv_python(venv_dir):
     if sys.platform == 'win32':
         return os.path.join(venv_dir, 'Scripts', 'python.exe')
     return os.path.join(venv_dir, 'bin', 'python')
+
+
+def _what_went_wrong(failed):
+    """What a failed venv or pip step says about itself, with the end of what it printed."""
+    printed = getattr(failed, 'stderr', None) or getattr(failed, 'output', None) or ''
+    if isinstance(printed, bytes):
+        # As venv's ensurepip step and a timed-out pip hand it over.
+        printed = printed.decode('utf-8', 'replace')
+    return ('%s %s' % (failed, printed.strip()[-500:])).strip()
 
 
 def _build_install_dir():
@@ -135,7 +158,6 @@ async def _assert_server_responds(session, test_case):
     test_case.assertIsNotNone(projects_result.content)
 
 
-@unittest.skipUnless(sys.version_info >= (3, 10), "mcp requires Python 3.10+")
 @unittest.skipUnless(MCP_SDK_AVAILABLE, "mcp SDK not installed (pip install mcp); skipping")
 class TestMcpServerCwdIndependence(unittest.TestCase):
 
@@ -158,7 +180,6 @@ class TestMcpServerCwdIndependence(unittest.TestCase):
         asyncio.run(_run_stdio_session(sys.executable, server_script, self.launch_cwd, check))
 
 
-@unittest.skipUnless(sys.version_info >= (3, 10), "mcp requires Python 3.10+")
 @unittest.skipUnless(MCP_SDK_AVAILABLE, "mcp SDK not installed (pip install mcp); skipping")
 class TestMcpServerAcrossSdkMajorVersions(unittest.TestCase):
     """
@@ -173,41 +194,46 @@ class TestMcpServerAcrossSdkMajorVersions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.install_dir = _build_install_dir()
-        cls.venv_dirs = {}
-        cls.venv_pythons = {}
-        for label, constraint in cls.VENV_SPECS.items():
-            venv_dir = tempfile.mkdtemp(prefix=f"timecontrol_mcp_venv_{label}_")
-            cls.venv_dirs[label] = venv_dir
-            try:
-                venv.create(venv_dir, with_pip=True)
-                python_bin = _venv_python(venv_dir)
-                subprocess.run(
-                    [python_bin, '-m', 'pip', 'install', '--quiet', constraint],
-                    check=True, timeout=180, capture_output=True, text=True,
-                )
-            except Exception as e:
-                # A real-environment integration test (actual venv creation,
-                # actual network installs) isn't worth blocking the rest of
-                # the suite on when the sandbox running it has no internet
-                # access or no venv/pip support - skip rather than fail.
-                cls.tearDownClass()
-                raise unittest.SkipTest(f"Could not set up an isolated venv for '{constraint}': {e}")
-            cls.venv_pythons[label] = python_bin
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.install_dir, ignore_errors=True)
-        for venv_dir in cls.venv_dirs.values():
-            shutil.rmtree(venv_dir, ignore_errors=True)
+
+    def _venv_with(self, label):
+        """
+        The interpreter of a disposable venv with VENV_SPECS[label] installed.
+
+        Skips this test where that venv cannot be set up: no venv or pip
+        support, no network, or no release of that SDK for this Python. Each
+        test sets up its own, so the SDK version that cannot be installed
+        does not take the other one's test with it.
+        """
+        constraint = self.VENV_SPECS[label]
+        venv_dir = tempfile.mkdtemp(prefix=f"timecontrol_mcp_venv_{label}_")
+        self.addCleanup(shutil.rmtree, venv_dir, ignore_errors=True)
+        python_bin = _venv_python(venv_dir)
+        problem = None
+        try:
+            venv.create(venv_dir, with_pip=True)
+            subprocess.run(
+                [python_bin, '-m', 'pip', 'install', '--quiet', constraint],
+                check=True, timeout=180, capture_output=True, text=True,
+            )
+        except (OSError, subprocess.SubprocessError) as failed:
+            problem = _what_went_wrong(failed)
+        if problem is not None:
+            self.skipTest(f"Could not set up an isolated venv for '{constraint}': {problem}")
+        return python_bin
 
     def _check_under(self, label):
+        python_bin = self._venv_with(label)
         server_script = os.path.join(self.install_dir, 'TimeTrackerMCP_Server.py')
         launch_cwd = tempfile.mkdtemp(prefix="timecontrol_mcp_launch_cwd_")
         try:
             async def check(session):
                 await _assert_server_responds(session, self)
 
-            asyncio.run(_run_stdio_session(self.venv_pythons[label], server_script, launch_cwd, check))
+            asyncio.run(_run_stdio_session(python_bin, server_script, launch_cwd, check))
         finally:
             shutil.rmtree(launch_cwd, ignore_errors=True)
 
@@ -216,6 +242,132 @@ class TestMcpServerAcrossSdkMajorVersions(unittest.TestCase):
 
     def test_works_under_mcp_v2(self):
         self._check_under('v2')
+
+
+class TestABrokenSdkIsNotASkip(unittest.TestCase):
+    """What the check above leaves to an mcp that is installed but broken."""
+
+    def test_this_module_does_not_load(self):
+        # Asked here and not of the check under test, which would otherwise
+        # decide for itself whether it is tested.
+        if importlib.util.find_spec('mcp') is None:
+            self.skipTest("mcp is not installed")
+        spec = importlib.util.spec_from_file_location('_mcp_cwd_again', __file__)
+        again = importlib.util.module_from_spec(spec)
+        # None in sys.modules makes that import fail, as a broken one would.
+        with mock.patch.dict(sys.modules, {'mcp.client.stdio': None}), \
+                self.assertRaises(ImportError) as caught:
+            spec.loader.exec_module(again)
+        self.assertIn('mcp is installed and does not import', str(caught.exception))
+        self.assertIn(os.path.basename(__file__), str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+
+class TestEachSdkVersionIsSetUpOnItsOwn(unittest.TestCase):
+    """
+    An SDK version that cannot be installed - no mcp 1.x for a new Python
+    version, say - skips its own test and leaves the other one to run.
+
+    venv.create(), pip and the MCP session are stand-ins here: nothing is
+    installed or downloaded.
+    """
+
+    def _run(self, pip, create):
+        """
+        Runs TestMcpServerAcrossSdkMajorVersions with venv.create() doing
+        what `create` does, and pip what `pip` does.
+        """
+        if importlib.util.find_spec('mcp') is None:
+            self.skipTest("mcp is not installed, so the tests under both SDK versions skip anyway")
+
+        class Probe(TestMcpServerAcrossSdkMajorVersions):
+            pass
+        made = []
+
+        def creating(venv_dir, **kwargs):
+            made.append(venv_dir)
+            return create(venv_dir)
+        session = mock.AsyncMock()
+        result = unittest.TestResult()
+        with mock.patch.object(venv, 'create', creating), \
+                mock.patch.object(subprocess, 'run', lambda args, **kwargs: pip(args)), \
+                mock.patch.object(sys.modules[__name__], '_run_stdio_session', session):
+            unittest.defaultTestLoader.loadTestsFromTestCase(Probe).run(result)
+        # One venv for each test, gone again whether the test ran, skipped
+        # or failed.
+        self.assertEqual(len(made), 2)
+        for venv_dir in made:
+            self.assertFalse(os.path.exists(venv_dir), venv_dir)
+        return result, session
+
+    def test_the_version_that_cannot_be_set_up_skips_alone(self):
+        # Each way of failing gives pip and venv.create() stand-ins that fail
+        # for one constraint, what the skip reason has to say, and what the
+        # failing step printed, which the reason must not show as bytes.
+        def no_release(constraint):
+            def pip(args):
+                if args[-1] == constraint:
+                    raise subprocess.CalledProcessError(
+                        1, args, output='', stderr='ERROR: No matching distribution found for ' + constraint)
+                return subprocess.CompletedProcess(args, 0, '', '')
+            return pip, lambda venv_dir: None, 'No matching distribution found for ' + constraint, None
+
+        def hanging_pip(constraint):
+            def pip(args):
+                if args[-1] == constraint:
+                    # Bytes, even though run() was asked for text.
+                    raise subprocess.TimeoutExpired(args, 180, output=b'',
+                                                    stderr=b'WARNING: Retrying after connection broken')
+                return subprocess.CompletedProcess(args, 0, '', '')
+            return (pip, lambda venv_dir: None,
+                    'timed out after 180 seconds WARNING: Retrying after connection broken',
+                    'WARNING: Retrying after connection broken')
+
+        def no_interpreter(constraint):
+            def pip(args):
+                if args[-1] == constraint:
+                    raise FileNotFoundError(2, 'No such file or directory', args[0])
+                return subprocess.CompletedProcess(args, 0, '', '')
+            return pip, lambda venv_dir: None, 'No such file or directory', None
+
+        def no_ensurepip(constraint):
+            label = next(name for name, spec in TestMcpServerAcrossSdkMajorVersions.VENV_SPECS.items()
+                         if spec == constraint)
+
+            def create(venv_dir):
+                if os.path.basename(venv_dir).startswith('timecontrol_mcp_venv_%s_' % label):
+                    raise subprocess.CalledProcessError(1, [_venv_python(venv_dir), '-m', 'ensurepip'],
+                                                        output=b'python3: No module named ensurepip\n')
+            return ((lambda args: subprocess.CompletedProcess(args, 0, '', '')), create,
+                    'returned non-zero exit status 1. python3: No module named ensurepip',
+                    'python3: No module named ensurepip')
+
+        for label, constraint in TestMcpServerAcrossSdkMajorVersions.VENV_SPECS.items():
+            for failing in (no_release, hanging_pip, no_interpreter, no_ensurepip):
+                with self.subTest(constraint=constraint, failing=failing.__name__):
+                    pip, create, said, printed = failing(constraint)
+                    result, session = self._run(pip, create)
+                    self.assertEqual(result.testsRun, 2)
+                    self.assertEqual((result.failures, result.errors), ([], []))
+                    self.assertEqual(len(result.skipped), 1, result.skipped)
+                    skipped, reason = result.skipped[0]
+                    self.assertTrue(skipped.id().endswith('test_works_under_mcp_' + label))
+                    self.assertIn(said, reason)
+                    if printed:
+                        self.assertNotIn("b'" + printed, reason)
+                    # The other version's test did run, in a venv of its own.
+                    other = next(name for name in TestMcpServerAcrossSdkMajorVersions.VENV_SPECS if name != label)
+                    session.assert_called_once()
+                    self.assertIn('timecontrol_mcp_venv_%s_' % other, session.call_args.args[0])
+
+    def test_a_mistake_in_setting_one_up_is_not_a_skip(self):
+        def create(venv_dir):
+            raise TypeError('not a missing SDK')
+        result, session = self._run(lambda args: subprocess.CompletedProcess(args, 0, '', ''), create)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.errors), 2)
+        session.assert_not_called()
 
 
 if __name__ == '__main__':

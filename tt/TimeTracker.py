@@ -40,6 +40,28 @@ except ImportError:
     parse_version = None
 
 
+def _installed_package_names():
+    """
+    The names of the installed distributions, in lower case.
+
+    One whose metadata cannot be read is left out rather than ending the
+    whole check. From Python 3.15 on, a dist-info directory without its
+    METADATA file - an interrupted pip leaves one behind - raises
+    MetadataNotFound, a FileNotFoundError, and metadata without a Name
+    raises KeyError on ['Name']. Up to 3.14 both came back as None.
+    """
+    names = set()
+    for dist in distributions():
+        try:
+            metadata = dist.metadata
+        except FileNotFoundError:
+            continue
+        name = metadata.get('Name') if metadata else None
+        if name:
+            names.add(name.lower())
+    return names
+
+
 def _exclusive(method):
     """
     Marks a method as one that changes the document.
@@ -467,16 +489,15 @@ class TimeTracker:
             return # requirements.txt not found, skip check
 
         try:
-            with open(requirements_path, 'r') as f:
+            with open(requirements_path, 'r', encoding='utf-8') as f:
                 requirements = [line.strip() for line in f if line.strip() and not line.startswith('#')]
         except IOError as e:
             print(_("Warning: Could not read {file}. Error: {error}").format(file=requirements_path, error=e))
             return
 
         try:
-            installed_packages_dist = distributions()
-            installed_packages = {dist.metadata['Name'].lower() for dist in installed_packages_dist if dist.metadata and dist.metadata['Name']}
-            
+            installed_packages = _installed_package_names()
+
             missing_packages = []
             for req in requirements: # e.g., "requests==2.28.1" or "mcp; python_version >= \"3.10\""
                 # A simple check for the package name, ignoring version specifiers and

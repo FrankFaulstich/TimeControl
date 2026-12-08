@@ -430,7 +430,7 @@ def get_version(tracker: TimeTracker = Depends(get_tracker)):
 def load_config():
     """Loads the configuration from the config.json file."""
     if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, 'r') as f:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
             return json.load(f)
     return {}
 

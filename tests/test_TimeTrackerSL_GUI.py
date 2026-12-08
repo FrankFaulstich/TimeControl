@@ -13,6 +13,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import TimeTrackerSL_GUI
 import update
+from tests.streamlit_support import importing_streamlit, streamlit_installed
 
 class TestStreamlitGUI(unittest.TestCase):
     """
@@ -364,6 +365,12 @@ class TestStreamlitGathersNoUsageStatistics(unittest.TestCase):
     def test_the_windows_build(self):
         """It starts itself again, and that run hands Streamlit its command line."""
         self.assertIn('--tc-streamlit-subprocess', self._started_with(frozen=True))
+        if not streamlit_installed():
+            self.skipTest('streamlit is not installed')
+        # Imported here, and not by the patch below on its own: see
+        # tests/streamlit_support.py.
+        with importing_streamlit():
+            import streamlit.web.cli    # noqa: F401
         with unittest.mock.patch.object(sys, 'argv', ['TimeControl.exe']), \
              unittest.mock.patch.dict(os.environ), \
              unittest.mock.patch('streamlit.web.cli.main') as streamlit_main:
@@ -375,7 +382,10 @@ class TestStreamlitGathersNoUsageStatistics(unittest.TestCase):
 
     def test_each_option_is_one_streamlit_knows(self):
         """A misspelt one would stop Streamlit starting at all."""
-        from streamlit import config
+        if not streamlit_installed():
+            self.skipTest('streamlit is not installed')
+        with importing_streamlit():
+            from streamlit import config
         options = TimeTrackerSL_GUI.STREAMLIT_OPTIONS
         self.assertEqual(len(options) % 2, 0)
         for name in options[::2]:

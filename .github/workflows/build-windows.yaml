@@ -21,14 +21,14 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 3.14 for the speed of saving: from 3.14 on, json.dumps with indent
       # runs in the C encoder, several times faster than the pure-Python one
       # older versions fall back to (issue #639). The .exe it produces needs
       # Windows 10 or later.
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -250,7 +250,7 @@ jobs:
 
       - name: Upload build artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: TimeControl-windows-exe
           path: |
