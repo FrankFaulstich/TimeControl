@@ -4,7 +4,9 @@ import sys
 import logging
 import types
 import importlib.util
-from wsgiref.simple_server import make_server
+import socket
+import socketserver
+from wsgiref.simple_server import WSGIServer, make_server
 from datetime import datetime
 
 
@@ -418,6 +420,31 @@ def _init_tracker_context(ctx):
 TimeControlService.event_manager.add_listener('method_call', _init_tracker_context)
 
 
+class _ServerWithoutNameLookup(WSGIServer):
+    """
+    wsgiref's server, without the name lookup it makes while it binds.
+
+    HTTPServer.server_bind() names the server with socket.getfqdn(): for
+    0.0.0.0, the machine's own host name, resolved and then looked up in
+    reverse. It does that after taking the port and before listening on it,
+    so until the lookup is answered or gives up, no connection gets through -
+    refused on Linux, left waiting on macOS. Where no name server answers for
+    the machine, that is a long wait: on GitHub's macOS runners the server
+    was still not listening a minute after it had started.
+
+    The name ends up only in SERVER_NAME, and spyne uses that for the WSDL's
+    address only when a request has no Host header, which HTTP/1.1 requires.
+    The host name the machine gives itself serves just as well and needs no
+    lookup.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = socket.gethostname()
+        self.server_port = self.server_address[1]
+        self.setup_environ()
+
+
 def load_config():
     """Loads the configuration from the config.json file."""
     if os.path.exists(CONFIG_FILE):
@@ -447,7 +474,8 @@ def main():
     print(f"Starte SOAP Server auf Port {port}...")
     print(f"WSDL ist verfügbar unter: http://localhost:{port}/?wsdl")
     
-    server = make_server('0.0.0.0', port, wsgi_application)
+    server = make_server('0.0.0.0', port, wsgi_application,
+                         server_class=_ServerWithoutNameLookup)
     server.serve_forever()
 
 if __name__ == '__main__':

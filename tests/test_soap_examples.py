@@ -157,8 +157,11 @@ class TestSoapExamplesSmoke(unittest.TestCase):
 
         # Run from the sandbox directory so the server reads/writes its
         # config.json and data.json there instead of the real project files.
+        # Unbuffered: a server that is stopped for not answering would take
+        # what it had printed but not yet written with it, and the report
+        # below would not say how far it got.
         cls.server_process = subprocess.Popen(
-            [sys.executable, SOAP_SERVER_SCRIPT],
+            [sys.executable, '-u', SOAP_SERVER_SCRIPT],
             cwd=cls.sandbox_dir,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -178,7 +181,8 @@ class TestSoapExamplesSmoke(unittest.TestCase):
         if not ready:
             output = cls._stop_server() or "(no output captured)"
             shutil.rmtree(cls.sandbox_dir, ignore_errors=True)
-            raise RuntimeError(f"SOAP server did not become ready in time. Output:\n{output}")
+            raise RuntimeError(f"SOAP server did not become ready in time. Last attempt: "
+                               f"{cls.last_attempt}. Output:\n{output}")
 
     @classmethod
     def _wait_for_server(cls, timeout):
@@ -191,6 +195,11 @@ class TestSoapExamplesSmoke(unittest.TestCase):
         server that is not this test's.
         """
         deadline = time.time() + timeout
+        # For the report if nothing answers. URLError(...) means no connection
+        # was made: refused, or left to time out, as macOS does with a port
+        # that is taken but not yet listened on. A bare TimeoutError or
+        # RemoteDisconnected means one was made and no answer came.
+        cls.last_attempt = "none made"
         while time.time() < deadline:
             if cls.server_process.poll() is not None:
                 return False
@@ -203,9 +212,10 @@ class TestSoapExamplesSmoke(unittest.TestCase):
                 # Something answered, and not as this server would.
                 answer = f"HTTP {error.code} {error.reason}"
                 error.close()
-            except OSError:
+            except OSError as error:
                 # Not listening yet, or no answer in time - a refused
                 # connection, a reset one or a timeout alike.
+                cls.last_attempt = repr(error)
                 time.sleep(0.5)
                 continue
             if cls.marker in answer:
@@ -318,6 +328,66 @@ class TestAServerThatDoesNotStart(unittest.TestCase):
                 Probe._stop_server()
                 shutil.rmtree(Probe.sandbox_dir, ignore_errors=True)
                 self.fail("the broken server was taken for a running one")
+
+    def test_nor_is_one_that_never_answers_reported_without_what_it_printed(self):
+        """
+        Which it would lose to being stopped if it held it in a buffer - and
+        that is all there is to tell how far it got.
+        """
+        if _missing_server_libraries():
+            self.skipTest("spyne and lxml are not installed, so the smoke test skips instead")
+        scratch = tempfile.mkdtemp(prefix="timecontrol_soap_silent_")
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        silent = os.path.join(scratch, 'silent_server.py')
+        with open(silent, 'w', encoding='utf-8') as f:
+            f.write("import time\nprint('About to listen')\ntime.sleep(60)\n")
+
+        class Probe(TestSoapExamplesSmoke):
+            startup_timeout = 3
+        module = sys.modules[__name__]
+        with mock.patch.object(module, 'SOAP_SERVER_SCRIPT', silent):
+            with self.assertRaises(RuntimeError) as stopped:
+                Probe.setUpClass()
+        self.assertIn("About to listen", str(stopped.exception))
+        # Refused or timed out, as the system has it - but an attempt that failed.
+        self.assertIn("Last attempt: URLError(", str(stopped.exception))
+        self.assertIsNotNone(Probe.server_process.poll())
+        self.assertFalse(os.path.exists(Probe.sandbox_dir))
+
+
+class TestAMachineWhoseNameNobodyAnswersFor(unittest.TestCase):
+    """
+    As on GitHub's macOS runners, where looking up the machine's own name
+    goes unanswered for a minute and more. The server used to make that
+    lookup between taking its port and listening on it, so the smoke test
+    above gave up on a server that had not even begun to listen - on every
+    macOS run, unnoticed until issue #669, as it then passed for a skip.
+    """
+
+    def test_does_not_keep_the_server_from_answering(self):
+        if _missing_server_libraries():
+            self.skipTest("spyne and lxml are not installed, so the smoke test skips instead")
+        scratch = tempfile.mkdtemp(prefix="timecontrol_soap_unnamed_")
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        # The real server, with every lookup of a host name or address
+        # waiting for an answer that does not come.
+        unnamed = os.path.join(scratch, 'server_on_an_unnamed_machine.py')
+        with open(unnamed, 'w', encoding='utf-8') as f:
+            f.write("import runpy, socket, sys, time\n"
+                    "def unanswered(*args, **kwargs):\n"
+                    "    time.sleep(3600)\n"
+                    "for name in ('getfqdn', 'gethostbyaddr', 'gethostbyname', 'gethostbyname_ex'):\n"
+                    "    setattr(socket, name, unanswered)\n"
+                    "sys.path.insert(0, %r)\n"
+                    "runpy.run_path(%r, run_name='__main__')\n"
+                    % (os.path.dirname(SOAP_SERVER_SCRIPT), SOAP_SERVER_SCRIPT))
+
+        class Probe(TestSoapExamplesSmoke):
+            pass
+        module = sys.modules[__name__]
+        with mock.patch.object(module, 'SOAP_SERVER_SCRIPT', unnamed):
+            Probe.setUpClass()
+        self.addCleanup(Probe.tearDownClass)
 
 
 class _Recorder(http.server.BaseHTTPRequestHandler):
@@ -455,6 +525,17 @@ class TestTheExamplesOnlyReachTheServerStartedForThem(unittest.TestCase):
                 mock.patch.object(time, 'sleep'):
             self.assertTrue(Waiting._wait_for_server(timeout=5))
         self.assertEqual(opening.call_count, 4)
+
+    def test_a_server_gone_before_the_first_attempt_is_not_reported_with_an_earlier_one(self):
+        """The last attempt of a wait before it, which the report would otherwise repeat."""
+        class Gone(TestSoapExamplesSmoke):
+            base_url = 'http://127.0.0.1:1'
+            server_process = mock.Mock(**{'poll.return_value': 1})
+            last_attempt = "URLError(ConnectionRefusedError(61, 'from a wait before'))"
+        with mock.patch.object(DIRECT, 'open') as opening:
+            self.assertFalse(Gone._wait_for_server(timeout=5))
+        opening.assert_not_called()
+        self.assertEqual(Gone.last_attempt, "none made")
 
     def test_proxy_settings_are_passed_by(self):
         """Neither the probe nor an example goes by way of a proxy, which would answer for the sandbox."""

@@ -1,6 +1,7 @@
 import builtins
 import importlib.util
 import io
+import socket
 import unittest
 from unittest.mock import MagicMock, patch
 import sys
@@ -429,6 +430,32 @@ class TestTimeTrackerSOAP_ServerEndToEnd(unittest.TestCase):
         self.assertEqual(result.skipped, [])
         self.assertEqual(len(result.failures), 1)
         self.assertIn('import of tt.sync_engine halted', result.failures[0][1])
+
+
+class TestTheServerNamesItselfWithoutAsking(unittest.TestCase):
+    """
+    The class main() serves with. wsgiref's own asks a name server for the
+    machine's name between taking the port and listening on it - which on
+    GitHub's macOS runners went unanswered for longer than the example smoke
+    test waits for the server. That test covers main(); this one, quickly,
+    what the server calls itself instead.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.soap_server = _import_the_server()
+
+    def test_binds_and_has_its_name_and_port(self):
+        from wsgiref.simple_server import WSGIRequestHandler
+        asked = AssertionError('a name server was asked')
+        with patch('socket.getfqdn', side_effect=asked), \
+                patch('socket.gethostbyaddr', side_effect=asked), \
+                patch('socket.gethostbyname', side_effect=asked), \
+                patch('socket.gethostbyname_ex', side_effect=asked):
+            server = self.soap_server._ServerWithoutNameLookup(('127.0.0.1', 0), WSGIRequestHandler)
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.base_environ['SERVER_NAME'], socket.gethostname())
+        self.assertEqual(server.base_environ['SERVER_PORT'], str(server.server_address[1]))
 
 
 class TestImportingTheServer(unittest.TestCase):
