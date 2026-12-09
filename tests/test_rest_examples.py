@@ -85,9 +85,9 @@ def _environment_without_proxies():
 
 
 def _free_port():
-    """A port nothing listens on right now, as the operating system picks one."""
+    """A port of 127.0.0.1 nothing listens on right now, as the operating system picks one."""
     with socket.socket() as probe:
-        probe.bind(('', 0))
+        probe.bind(('127.0.0.1', 0))
         return probe.getsockname()[1]
 
 
