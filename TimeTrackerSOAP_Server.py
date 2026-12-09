@@ -4,29 +4,37 @@ import sys
 import logging
 import types
 import importlib.util
-from wsgiref.simple_server import make_server
+import socket
+import socketserver
+from wsgiref.simple_server import WSGIServer, make_server
 from datetime import datetime
 
 
 def _patch_spyne_vendored_six():
     """
-    spyne 2.14.0 (the only release on PyPI) vendors an old copy of `six`
-    (spyne/util/six.py) whose meta path importer only implements the legacy
-    PEP 302 find_module()/load_module() protocol. Python 3.12 dropped the
-    compatibility shim that let the import system fall back to find_module()
-    when find_spec() (PEP 451) is missing, so every `spyne.util.six.moves.*`
-    import - including one hit while `spyne/__init__.py` itself is still
-    running - fails with "ModuleNotFoundError: No module named
-    'spyne.util.six.moves'". Upstream issue (open, unreleased as of
-    2026-08): https://github.com/arskom/spyne/issues/711
+    spyne 2.14.0 (the latest release on PyPI, from 2022) vendors an old copy
+    of `six` (spyne/util/six.py) whose meta path importer only implements the
+    legacy PEP 302 find_module()/load_module() protocol. Python 3.12 dropped
+    the compatibility shim that let the import system fall back to
+    find_module() when find_spec() (PEP 451) is missing, so every
+    `spyne.util.six.moves.*` import - including one hit while
+    `spyne/__init__.py` itself is still running - fails with
+    "ModuleNotFoundError: No module named 'spyne.util.six.moves'". Upstream
+    issue (open, unreleased as of 2026-12):
+    https://github.com/arskom/spyne/issues/711
+
+    Python 3.15 then dropped the second fallback, the one from
+    exec_module() to load_module(): with find_spec() alone, the import
+    system finds the module but fails to load it with "AttributeError:
+    '_SixMetaPathImporter' object has no attribute 'exec_module'".
 
     Fix: load spyne's vendored six.py directly under its real module name
-    (without triggering the still-broken `import spyne`) and add a
-    find_spec() to its meta path importer, mirroring the fix already present
-    in the real `six` package (>=1.15). The importer instance stays
-    registered in sys.meta_path for the rest of the process, so the normal
-    `import spyne` below - and every later `spyne.util.six.moves` import
-    inside spyne - resolves correctly.
+    (without triggering the still-broken `import spyne`) and add find_spec(),
+    create_module() and exec_module() to its meta path importer - the same
+    three methods the real `six` package has had since 1.16. The importer
+    instance stays registered in sys.meta_path for the rest of the process,
+    so the normal `import spyne` below - and every later
+    `spyne.util.six.moves` import inside spyne - resolves correctly.
     """
     if 'spyne.util.six' in sys.modules:
         return
@@ -51,6 +59,20 @@ def _patch_spyne_vendored_six():
                 return importlib.util.spec_from_loader(fullname, self)
             return None
         importer.find_spec = find_spec.__get__(importer)
+    if importer is not None and not hasattr(importer, 'exec_module'):
+        # load_module() already does the whole job: it puts the module into
+        # sys.modules and returns it. So create_module() hands that over
+        # and exec_module() has nothing left to do. As with six itself, the
+        # import system then sets __spec__ on what it was handed - for a
+        # moved module that is the real one, http.cookies for example.
+        # Harmless here: nothing reloads those or asks for their origin.
+        def create_module(self, spec):
+            return self.load_module(spec.name)
+
+        def exec_module(self, module):
+            pass
+        importer.create_module = create_module.__get__(importer)
+        importer.exec_module = exec_module.__get__(importer)
 
 
 def _patch_missing_cgi_module():
@@ -398,10 +420,35 @@ def _init_tracker_context(ctx):
 TimeControlService.event_manager.add_listener('method_call', _init_tracker_context)
 
 
+class _ServerWithoutNameLookup(WSGIServer):
+    """
+    wsgiref's server, without the name lookup it makes while it binds.
+
+    HTTPServer.server_bind() names the server with socket.getfqdn(): for
+    0.0.0.0, the machine's own host name, resolved and then looked up in
+    reverse. It does that after taking the port and before listening on it,
+    so until the lookup is answered or gives up, no connection gets through -
+    refused on Linux, left waiting on macOS. Where no name server answers for
+    the machine, that is a long wait: on GitHub's macOS runners the server
+    was still not listening a minute after it had started.
+
+    The name ends up only in SERVER_NAME, and spyne uses that for the WSDL's
+    address only when a request has no Host header, which HTTP/1.1 requires.
+    The host name the machine gives itself serves just as well and needs no
+    lookup.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = socket.gethostname()
+        self.server_port = self.server_address[1]
+        self.setup_environ()
+
+
 def load_config():
     """Loads the configuration from the config.json file."""
     if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, 'r') as f:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
             return json.load(f)
     return {}
 
@@ -427,7 +474,8 @@ def main():
     print(f"Starte SOAP Server auf Port {port}...")
     print(f"WSDL ist verfügbar unter: http://localhost:{port}/?wsdl")
     
-    server = make_server('0.0.0.0', port, wsgi_application)
+    server = make_server('0.0.0.0', port, wsgi_application,
+                         server_class=_ServerWithoutNameLookup)
     server.serve_forever()
 
 if __name__ == '__main__':

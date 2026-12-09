@@ -1,6 +1,9 @@
+import builtins
+import importlib.util
 import unittest
 from unittest.mock import MagicMock, patch
 import sys
+import traceback
 import tempfile
 import shutil
 import os
@@ -37,6 +40,52 @@ def tearDownModule():
     shutil.rmtree(_TC_CONFIG_DIR, ignore_errors=True)
 
 
+def _missing_libraries():
+    """
+    Which of the libraries the tests need are not installed: the server's
+    own, and the HTTP client TestClient drives it with - httpx2, or httpx
+    before it, whichever starlette finds.
+    """
+    missing = [name for name in ('fastapi', 'pydantic', 'uvicorn')
+               if importlib.util.find_spec(name) is None]
+    if importlib.util.find_spec('httpx2') is None and importlib.util.find_spec('httpx') is None:
+        missing.append('httpx2')
+    return missing
+
+
+def _import_the_server():
+    """
+    TimeTrackerREST_Server, or SkipTest where a library it needs is not
+    installed.
+
+    Only there (issue #669). With all of them installed, an import that
+    fails is a fault - the way a Python version that breaks one of them
+    shows - and catching every ImportError hid it as a skip. The server
+    turns its own ImportError into sys.exit(1), which unittest does not
+    catch in setUpClass and would let end the whole run, so it becomes an
+    ImportError again here.
+    """
+    missing = _missing_libraries()
+    if missing:
+        raise unittest.SkipTest('not installed: ' + ', '.join(missing))
+    try:
+        import TimeTrackerREST_Server
+    except SystemExit as stopped:
+        # The error that made the server stop goes into the message, frames
+        # and all, and the context is suppressed. Python 3.15's traceback,
+        # writing out a chain that leads to such an error, imports the broken
+        # package once more to look for an extension built for another
+        # Python version - and fails with it, taking the whole test run down
+        # with no result at all. format_tb() only walks the frames.
+        broken = stopped.__context__
+        detail = ''
+        if broken is not None:
+            detail = ': %r\n%s' % (broken, ''.join(traceback.format_tb(broken.__traceback__)))
+        raise ImportError('TimeTrackerREST_Server stopped while being imported (exit code %r)%s'
+                          % (stopped.code, detail)) from None
+    return TimeTrackerREST_Server
+
+
 class TestTimeTrackerREST_Server(unittest.TestCase):
     """
     Unlike TimeTrackerSOAP_Server.py's tests (which have to mock a hand-built
@@ -50,25 +99,16 @@ class TestTimeTrackerREST_Server(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # A class cleanup undoes the patch, not tearDownClass: that does not
+        # run when setUpClass fails, and the patch would then stay for every
+        # test module after this one (issue #669).
         cls.tt_patcher = patch('tt.TimeTracker.TimeTracker')
         cls.MockTimeTrackerClass = cls.tt_patcher.start()
+        cls.addClassCleanup(cls.tt_patcher.stop)
 
-        try:
-            import TimeTrackerREST_Server
-            from fastapi.testclient import TestClient
-        except ImportError:
-            cls.tt_patcher.stop()
-            raise unittest.SkipTest("Could not import TimeTrackerREST_Server (are 'fastapi'/'uvicorn' installed?).")
-        except SystemExit:
-            cls.tt_patcher.stop()
-            raise unittest.SkipTest("fastapi/uvicorn not installed or import error in TimeTrackerREST_Server")
-
-        cls.rest_server = TimeTrackerREST_Server
-        cls.client = TestClient(TimeTrackerREST_Server.app)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tt_patcher.stop()
+        cls.rest_server = _import_the_server()
+        from fastapi.testclient import TestClient
+        cls.client = TestClient(cls.rest_server.app)
 
     def setUp(self):
         self.MockTimeTrackerClass.reset_mock()
@@ -445,8 +485,21 @@ class TestTimeTrackerREST_Server(unittest.TestCase):
         every endpoint depends on and the only moment the document has just
         been read and is owned by this thread.
         """
-        if not getattr(self.rest_server, 'SYNC_AVAILABLE', False):
-            self.skipTest("the sync client is not importable here")
+        if not self.rest_server.SYNC_AVAILABLE:
+            missing = [name for name in ('requests', 'cryptography')
+                       if importlib.util.find_spec(name) is None]
+            if missing:
+                self.skipTest('not installed: ' + ', '.join(missing))
+            # Why not, as far as importing it again tells - outside the
+            # except, so that the failure does not chain to it (see
+            # _import_the_server()).
+            reason = ''
+            try:
+                importlib.import_module('tt.sync_engine')
+            except ImportError as broken:
+                reason = ': %r' % (broken,)
+            self.fail('the sync client does not import, with requests and '
+                      'cryptography installed' + reason)
         with patch.object(self.rest_server.sync_engine, 'bring_up_to_date',
                           return_value={'applied': None, 'save_error': None}) as brought, \
              patch.object(self.rest_server.sync_engine, 'nudge') as nudged:
@@ -456,6 +509,138 @@ class TestTimeTrackerREST_Server(unittest.TestCase):
         self.assertIs(brought.call_args[0][0], tracker,
                       "synchronised something other than the tracker being returned")
         nudged.assert_called_once()
+
+
+    def test_without_the_sync_client_only_a_missing_library_is_a_skip(self):
+        """
+        As with the server itself (issue #669): with requests and
+        cryptography installed, a sync client that does not import is a
+        fault, and the test above fails instead of passing for a skip.
+        """
+        real = importlib.util.find_spec
+
+        def run(missing, broken=False):
+            def find_spec(wanted, *args, **kwargs):
+                if wanted in ('requests', 'cryptography'):
+                    return None if wanted in missing else object()
+                return real(wanted, *args, **kwargs)
+            result = unittest.TestResult()
+            # None in sys.modules: the sync client failing to import again,
+            # for the test to say why.
+            with patch.dict(sys.modules, {'tt.sync_engine': None} if broken else {}), \
+                    patch.object(self.rest_server, 'SYNC_AVAILABLE', False), \
+                    patch.object(importlib.util, 'find_spec', find_spec):
+                type(self)('test_a_request_gives_synchronisation_its_turn').run(result)
+            return result
+
+        for missing in ('requests', 'cryptography'):
+            with self.subTest(missing=missing):
+                result = run((missing,))
+                self.assertEqual([reason for _, reason in result.skipped],
+                                 ['not installed: ' + missing])
+        result = run(())
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn('the sync client does not import', result.failures[0][1])
+        result = run((), broken=True)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn('import of tt.sync_engine halted', result.failures[0][1])
+
+
+class TestImportingTheServer(unittest.TestCase):
+    """
+    How the class above deals with a server that will not import (issue
+    #669): skipped where a library is missing, and a failure everywhere
+    else - without leaving its patch on tt.TimeTracker behind for the rest
+    of the run.
+    """
+
+    def _raised(self, call):
+        """What call() raised - with a skip turned into a failure, as it would otherwise pass for one."""
+        try:
+            call()
+        except unittest.SkipTest as skipped:
+            self.fail('skipped instead: %s' % skipped)
+        except Exception as error:      # noqa: BLE001 - the error is the result here
+            return error
+        self.fail('nothing was raised')
+
+    def _without(self, *names):
+        real = importlib.util.find_spec
+
+        def find_spec(wanted, *args, **kwargs):
+            return None if wanted in names else real(wanted, *args, **kwargs)
+        return patch.object(importlib.util, 'find_spec', find_spec)
+
+    def test_without_one_of_the_libraries_the_tests_are_skipped(self):
+        for names, said in ((('fastapi',), 'fastapi'), (('pydantic',), 'pydantic'),
+                            (('uvicorn',), 'uvicorn'), (('httpx2', 'httpx'), 'httpx2')):
+            # The server itself out of reach: a helper that went on to import
+            # it after all fails here instead of importing it.
+            with self.subTest(missing=names), self._without(*names), \
+                    patch.dict(sys.modules, {'TimeTrackerREST_Server': None}), \
+                    self.assertRaises(unittest.SkipTest) as caught:
+                _import_the_server()
+            self.assertIn(said, str(caught.exception))
+
+    def test_but_either_http_client_will_do(self):
+        for gone in ('httpx2', 'httpx'):
+            def find_spec(wanted, *args, **kwargs):
+                return None if wanted == gone else object()
+            with self.subTest(missing=gone), patch.object(importlib.util, 'find_spec', find_spec):
+                self.assertEqual(_missing_libraries(), [])
+
+    def test_with_all_installed_a_server_that_stops_is_an_error(self):
+        """The server answers an ImportError of its own with sys.exit(1)."""
+        real_import = builtins.__import__
+
+        def stopping(name, *args, **kwargs):
+            if name == 'TimeTrackerREST_Server':
+                # As the server does it: sys.exit(1) while handling the
+                # ImportError that stopped it.
+                try:
+                    raise ModuleNotFoundError("No module named 'pydantic_core._pydantic_core'")
+                except ImportError:
+                    raise SystemExit(1)
+            return real_import(name, *args, **kwargs)
+
+        with patch.object(importlib.util, 'find_spec', return_value=object()), \
+                patch.object(builtins, '__import__', stopping):
+            error = self._raised(_import_the_server)
+        self.assertIsInstance(error, ImportError)
+        # Its context suppressed, so that unittest does not walk into it (see
+        # the helper), and what it would have shown in the message instead:
+        # the error, and the frames down to where it was raised.
+        self.assertIsNone(error.__cause__)
+        self.assertTrue(error.__suppress_context__)
+        self.assertIn('exit code 1', str(error))
+        self.assertIn("No module named 'pydantic_core._pydantic_core'", str(error))
+        self.assertIn('in stopping', str(error))
+
+    def test_and_any_other_import_error_is_not_a_skip_either(self):
+        with patch.object(importlib.util, 'find_spec', return_value=object()), \
+                patch.dict(sys.modules, {'TimeTrackerREST_Server': None}):
+            self.assertIsInstance(self._raised(_import_the_server), ImportError)
+
+    def test_a_failed_set_up_takes_the_patch_on_tt_timetracker_away_again(self):
+        import tt.TimeTracker
+        real = tt.TimeTracker.TimeTracker
+
+        class Probe(TestTimeTrackerREST_Server):
+            pass
+        # Should the class not see to it, this test does - or the patch
+        # would stay for every test after it, the very thing tested here.
+        self.addCleanup(lambda: 'tt_patcher' in Probe.__dict__ and Probe.tt_patcher.stop())
+
+        with patch.object(sys.modules[__name__], '_import_the_server',
+                          side_effect=TypeError('not an ImportError at all')):
+            self.assertIsInstance(self._raised(Probe.setUpClass), TypeError)
+        # What unittest does after a setUpClass that failed - tearDownClass
+        # it leaves out.
+        Probe.doClassCleanups()
+        self.assertIs(tt.TimeTracker.TimeTracker, real)
+
 
 if __name__ == '__main__':
     unittest.main()

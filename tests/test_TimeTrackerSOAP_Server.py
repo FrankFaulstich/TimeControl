@@ -1,7 +1,11 @@
+import builtins
+import importlib.util
 import io
+import socket
 import unittest
 from unittest.mock import MagicMock, patch
 import sys
+import traceback
 import tempfile
 import shutil
 import os
@@ -38,6 +42,38 @@ def tearDownModule():
     shutil.rmtree(_TC_CONFIG_DIR, ignore_errors=True)
 
 
+def _import_the_server():
+    """
+    TimeTrackerSOAP_Server, or SkipTest where spyne or lxml is not installed.
+
+    Only there. With both installed, an import that fails is a fault - as
+    when Python 3.12 and then 3.15 each broke the copy of six that spyne
+    brings along - and catching every ImportError hid it as a skip. The
+    server turns its own ImportError into sys.exit(1), which unittest does
+    not catch in setUpClass and would let end the whole run, so it becomes
+    an ImportError again here.
+    """
+    missing = [name for name in ('spyne', 'lxml') if importlib.util.find_spec(name) is None]
+    if missing:
+        raise unittest.SkipTest('not installed: ' + ', '.join(missing))
+    try:
+        import TimeTrackerSOAP_Server
+    except SystemExit as stopped:
+        # The error that made the server stop goes into the message, frames
+        # and all, and the context is suppressed. Python 3.15's traceback,
+        # writing out a chain that leads to such an error, imports the broken
+        # package once more to look for an extension built for another
+        # Python version - and fails with it, taking the whole test run down
+        # with no result at all. format_tb() only walks the frames.
+        broken = stopped.__context__
+        detail = ''
+        if broken is not None:
+            detail = ': %r\n%s' % (broken, ''.join(traceback.format_tb(broken.__traceback__)))
+        raise ImportError('TimeTrackerSOAP_Server stopped while being imported (exit code %r)%s'
+                          % (stopped.code, detail)) from None
+    return TimeTrackerSOAP_Server
+
+
 class TestTimeTrackerSOAP_Server(unittest.TestCase):
     
     @classmethod
@@ -46,24 +82,15 @@ class TestTimeTrackerSOAP_Server(unittest.TestCase):
         Prepares the environment for testing the SOAP server.
         We patch TimeTracker to avoid file I/O during import and testing.
         """
-        # Patch the TimeTracker class where it is defined
+        # Patch the TimeTracker class where it is defined. A class cleanup
+        # undoes it, not tearDownClass: that does not run when setUpClass
+        # fails, as the import below did on Python 3.15, and the patch then
+        # stayed for every test module after this one - 211 failures
+        # elsewhere for the one here.
         cls.tt_patcher = patch('tt.TimeTracker.TimeTracker')
         cls.MockTimeTrackerClass = cls.tt_patcher.start()
-        
-        # Attempt to import the server module
-        try:
-            import TimeTrackerSOAP_Server
-            cls.soap_server = TimeTrackerSOAP_Server
-        except ImportError:
-            cls.tt_patcher.stop()
-            raise unittest.SkipTest("Could not import TimeTrackerSOAP_Server.")
-        except SystemExit:
-            cls.tt_patcher.stop()
-            raise unittest.SkipTest("Spyne not installed or import error in TimeTrackerSOAP_Server")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tt_patcher.stop()
+        cls.addClassCleanup(cls.tt_patcher.stop)
+        cls.soap_server = _import_the_server()
 
     def setUp(self):
         # Reset mock for every test
@@ -258,15 +285,10 @@ class TestTimeTrackerSOAP_ServerEndToEnd(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        try:
-            import TimeTrackerSOAP_Server
-            from spyne import Application
-            from spyne.protocol.soap import Soap11
-            from spyne.server.wsgi import WsgiApplication
-        except ImportError:
-            raise unittest.SkipTest("Could not import TimeTrackerSOAP_Server or spyne.")
-        except SystemExit:
-            raise unittest.SkipTest("Spyne not installed or import error in TimeTrackerSOAP_Server")
+        TimeTrackerSOAP_Server = _import_the_server()
+        from spyne import Application
+        from spyne.protocol.soap import Soap11
+        from spyne.server.wsgi import WsgiApplication
 
         cls.soap_server = TimeTrackerSOAP_Server
         cls.wsgi_app = WsgiApplication(Application(
@@ -346,8 +368,21 @@ class TestTimeTrackerSOAP_ServerEndToEnd(unittest.TestCase):
         a machine driven through this server recorded its changes correctly
         and then sat on them until somebody opened the interface.
         """
-        if not getattr(self.soap_server, 'SYNC_AVAILABLE', False):
-            self.skipTest("the sync client is not importable here")
+        if not self.soap_server.SYNC_AVAILABLE:
+            missing = [name for name in ('requests', 'cryptography')
+                       if importlib.util.find_spec(name) is None]
+            if missing:
+                self.skipTest('not installed: ' + ', '.join(missing))
+            # Why not, as far as importing it again tells - outside the
+            # except, so that the failure does not chain to it (see
+            # _import_the_server()).
+            reason = ''
+            try:
+                importlib.import_module('tt.sync_engine')
+            except ImportError as broken:
+                reason = ': %r' % (broken,)
+            self.fail('the sync client does not import, with requests and '
+                      'cryptography installed' + reason)
         ctx = MagicMock()
         with patch.object(self.soap_server.sync_engine, 'bring_up_to_date',
                           return_value={'applied': None, 'save_error': None}) as brought, \
@@ -358,6 +393,157 @@ class TestTimeTrackerSOAP_ServerEndToEnd(unittest.TestCase):
         self.assertIs(brought.call_args[0][0], ctx.udc,
                       "synchronised something other than the tracker for this call")
         nudged.assert_called_once()
+
+
+    def test_without_the_sync_client_only_a_missing_library_is_a_skip(self):
+        """
+        As with the server itself (issue #669): with requests and
+        cryptography installed, a sync client that does not import is a
+        fault, and the test above fails instead of passing for a skip.
+        """
+        real = importlib.util.find_spec
+
+        def run(missing, broken=False):
+            def find_spec(wanted, *args, **kwargs):
+                if wanted in ('requests', 'cryptography'):
+                    return None if wanted in missing else object()
+                return real(wanted, *args, **kwargs)
+            result = unittest.TestResult()
+            # None in sys.modules: the sync client failing to import again,
+            # for the test to say why.
+            with patch.dict(sys.modules, {'tt.sync_engine': None} if broken else {}), \
+                    patch.object(self.soap_server, 'SYNC_AVAILABLE', False), \
+                    patch.object(importlib.util, 'find_spec', find_spec):
+                type(self)('test_a_call_gives_synchronisation_its_turn').run(result)
+            return result
+
+        for missing in ('requests', 'cryptography'):
+            with self.subTest(missing=missing):
+                result = run((missing,))
+                self.assertEqual([reason for _, reason in result.skipped],
+                                 ['not installed: ' + missing])
+        result = run(())
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn('the sync client does not import', result.failures[0][1])
+        result = run((), broken=True)
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn('import of tt.sync_engine halted', result.failures[0][1])
+
+
+class TestTheServerNamesItselfWithoutAsking(unittest.TestCase):
+    """
+    The class main() serves with. wsgiref's own asks a name server for the
+    machine's name between taking the port and listening on it - which on
+    GitHub's macOS runners went unanswered for longer than the example smoke
+    test waits for the server. That test covers main(); this one, quickly,
+    what the server calls itself instead.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.soap_server = _import_the_server()
+
+    def test_binds_and_has_its_name_and_port(self):
+        from wsgiref.simple_server import WSGIRequestHandler
+        asked = AssertionError('a name server was asked')
+        with patch('socket.getfqdn', side_effect=asked), \
+                patch('socket.gethostbyaddr', side_effect=asked), \
+                patch('socket.gethostbyname', side_effect=asked), \
+                patch('socket.gethostbyname_ex', side_effect=asked):
+            server = self.soap_server._ServerWithoutNameLookup(('127.0.0.1', 0), WSGIRequestHandler)
+        self.addCleanup(server.server_close)
+        self.assertEqual(server.base_environ['SERVER_NAME'], socket.gethostname())
+        self.assertEqual(server.base_environ['SERVER_PORT'], str(server.server_address[1]))
+
+
+class TestImportingTheServer(unittest.TestCase):
+    """
+    How the two classes above deal with a server that will not import
+    (issue #669). On Python 3.15 it would not, and what followed was worse
+    than the error itself: the patch on tt.TimeTracker stayed for the rest
+    of the run, and 211 tests elsewhere failed for it.
+    """
+
+    def _raised(self, call):
+        """What call() raised - with a skip turned into a failure, as it would otherwise pass for one."""
+        try:
+            call()
+        except unittest.SkipTest as skipped:
+            self.fail('skipped instead: %s' % skipped)
+        except Exception as error:      # noqa: BLE001 - the error is the result here
+            return error
+        self.fail('nothing was raised')
+
+    def test_without_spyne_or_lxml_the_tests_are_skipped(self):
+        real = importlib.util.find_spec
+        for name in ('spyne', 'lxml'):
+            with self.subTest(missing=name):
+                def find_spec(wanted, *args, **kwargs):
+                    return None if wanted == name else real(wanted, *args, **kwargs)
+                # The server itself out of reach: a helper that went on to
+                # import it after all fails here instead of importing it.
+                with patch.object(importlib.util, 'find_spec', find_spec), \
+                        patch.dict(sys.modules, {'TimeTrackerSOAP_Server': None}), \
+                        self.assertRaises(unittest.SkipTest) as caught:
+                    _import_the_server()
+                self.assertIn(name, str(caught.exception))
+
+    def test_with_both_installed_a_server_that_stops_is_an_error(self):
+        """
+        The server answers an ImportError of its own with sys.exit(1) - which
+        is how the Python 3.12 break showed - and that was taken for "spyne
+        is not installed".
+        """
+        real_import = builtins.__import__
+
+        def stopping(name, *args, **kwargs):
+            if name == 'TimeTrackerSOAP_Server':
+                # As the server does it: sys.exit(1) while handling the
+                # ImportError that stopped it.
+                try:
+                    raise ModuleNotFoundError("No module named 'spyne.util.six.moves'")
+                except ImportError:
+                    raise SystemExit(1)
+            return real_import(name, *args, **kwargs)
+
+        with patch.object(importlib.util, 'find_spec', return_value=object()), \
+                patch.object(builtins, '__import__', stopping):
+            error = self._raised(_import_the_server)
+        self.assertIsInstance(error, ImportError)
+        # Its context suppressed, so that unittest does not walk into it (see
+        # the helper), and what it would have shown in the message instead:
+        # the error, and the frames down to where it was raised.
+        self.assertIsNone(error.__cause__)
+        self.assertTrue(error.__suppress_context__)
+        self.assertIn('exit code 1', str(error))
+        self.assertIn("No module named 'spyne.util.six.moves'", str(error))
+        self.assertIn('in stopping', str(error))
+
+    def test_and_any_other_import_error_is_not_a_skip_either(self):
+        with patch.object(importlib.util, 'find_spec', return_value=object()), \
+                patch.dict(sys.modules, {'TimeTrackerSOAP_Server': None}):
+            self.assertIsInstance(self._raised(_import_the_server), ImportError)
+
+    def test_a_failed_import_takes_the_patch_on_tt_timetracker_away_again(self):
+        import tt.TimeTracker
+        real = tt.TimeTracker.TimeTracker
+
+        class Probe(TestTimeTrackerSOAP_Server):
+            pass
+        # Should the class not see to it, this test does - or the patch
+        # would stay for every test after it, the very thing tested here.
+        self.addCleanup(lambda: 'tt_patcher' in Probe.__dict__ and Probe.tt_patcher.stop())
+
+        with patch.object(sys.modules[__name__], '_import_the_server',
+                          side_effect=ImportError('as on Python 3.15')):
+            self.assertIsInstance(self._raised(Probe.setUpClass), ImportError)
+        # What unittest does after a setUpClass that failed - tearDownClass
+        # it leaves out.
+        Probe.doClassCleanups()
+        self.assertIs(tt.TimeTracker.TimeTracker, real)
+
 
 if __name__ == '__main__':
     unittest.main()

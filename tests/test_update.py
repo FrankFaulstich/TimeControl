@@ -619,6 +619,23 @@ class TestWhichRepositoryIsAsked(unittest.TestCase):
         self.assertEqual(update._get_github_repo_from_config(),
                          update.DEFAULT_GITHUB_REPO)
 
+    def test_and_so_does_one_that_is_not_utf_8(self):
+        """
+        Saved by hand in Windows' own encoding, an umlaut in it (issue #669).
+        Read as UTF-8 - as on every Python since 3.15, and here on every one -
+        that is an error of its own, and not a JSONDecodeError.
+        """
+        with open('config.json', 'wb') as handle:
+            handle.write('{"user": "Jörg"}'.encode('cp1252'))
+        self.assertEqual(update._get_github_repo_from_config(),
+                         update.DEFAULT_GITHUB_REPO)
+
+    def test_but_one_in_utf_8_is_read_as_it_was_written(self):
+        """Including what is not ASCII - wherever the check runs."""
+        with open('config.json', 'w', encoding='utf-8') as handle:
+            handle.write('{"update": {"github_repo": "jörg/fork"}}')
+        self.assertEqual(update._get_github_repo_from_config(), "jörg/fork")
+
     def test_a_config_that_is_not_an_object_at_all(self):
         with open('config.json', 'w', encoding='utf-8') as handle:
             handle.write('[1, 2, 3]')

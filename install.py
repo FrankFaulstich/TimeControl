@@ -11,6 +11,28 @@ except ImportError:
     except ImportError:
         distributions = None
 
+def _installed_package_names():
+    """
+    The names of the installed distributions, in lower case.
+
+    One whose metadata cannot be read is left out rather than ending the
+    whole check. From Python 3.15 on, a dist-info directory without its
+    METADATA file - an interrupted pip leaves one behind - raises
+    MetadataNotFound, a FileNotFoundError, and metadata without a Name
+    raises KeyError on ['Name']. Up to 3.14 both came back as None.
+    """
+    names = set()
+    for dist in distributions():
+        try:
+            metadata = dist.metadata
+        except FileNotFoundError:
+            continue
+        name = metadata.get('Name') if metadata else None
+        if name:
+            names.add(name.lower())
+    return names
+
+
 def check_and_install_requirements():
     """
     Reads requirements.txt, checks for missing packages and installs them.
@@ -39,11 +61,7 @@ def check_and_install_requirements():
 
     if distributions:
         # Determine installed packages (names normalized to lowercase)
-        installed_packages = {
-            dist.metadata['Name'].lower() 
-            for dist in distributions() 
-            if dist.metadata and dist.metadata['Name']
-        }
+        installed_packages = _installed_package_names()
         
         for req in lines:
             # Extract package names (e.g. from 'requests==2.28.1' -> 'requests')

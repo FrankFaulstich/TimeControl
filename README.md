@@ -95,7 +95,7 @@ The Streamlit GUI groups all actions behind a compact icon toolbar — hover ove
 
 ## Prerequisites 📋
 
-- **Python 3.10 - 3.14:** Ensure you have Python 3 installed on your system. You can download it from [python.org](https://www.python.org/).
+- **Python 3.11 - 3.15:** Ensure you have Python 3 installed on your system. You can download it from [python.org](https://www.python.org/).
 
 ---
 
@@ -216,7 +216,7 @@ pip install mcp
 }
 ```
 
-With `mcp_server_enabled` set to `true` and `mcp_transport` set to `"http"`, `TimeTrackerSL_GUI.py` starts the MCP server automatically alongside the Streamlit GUI (and stops it again on exit). With `mcp_transport` set to `"stdio"`, the GUI does *not* start it - there is nothing useful for it to start, since a stdio server only makes sense spawned directly by its client - and `mcp_server_enabled`/`mcp_port` are then not used. `mcp` requires Python 3.10+; on older versions the feature is simply unavailable.
+With `mcp_server_enabled` set to `true` and `mcp_transport` set to `"http"`, `TimeTrackerSL_GUI.py` starts the MCP server automatically alongside the Streamlit GUI (and stops it again on exit). With `mcp_transport` set to `"stdio"`, the GUI does *not* start it - there is nothing useful for it to start, since a stdio server only makes sense spawned directly by its client - and `mcp_server_enabled`/`mcp_port` are then not used.
 
 You can also run it stand-alone instead (it reads `mcp_transport` from `config.json` the same way):
 

@@ -21,10 +21,13 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 VIEW = os.path.join(REPO, 'sl', 'SL_Menu.py')
 sys.path.append(REPO)
 
-try:
-    from streamlit.testing.v1 import AppTest
-except ImportError:     # pragma: no cover - streamlit is in requirements-ci.txt
-    AppTest = None
+from tests.streamlit_support import importing_streamlit, streamlit_installed
+
+# None where streamlit is not installed, and only there (issue #669).
+AppTest = None
+if streamlit_installed():
+    with importing_streamlit():
+        from streamlit.testing.v1 import AppTest
 
 from tt import known_words
 from tt.TimeTracker import TimeTracker

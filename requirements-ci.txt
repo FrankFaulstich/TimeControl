@@ -8,10 +8,14 @@ lxml
 zeep
 fastapi
 uvicorn
+# What fastapi's TestClient sends its requests with in
+# tests/test_TimeTrackerREST_Server.py: httpx2, or httpx before it. mcp 2.x
+# brings httpx2 along today, but nothing here should depend on that.
+httpx2
 # TimeTrackerMCP_Server.py supports both mcp 1.x (FastMCP) and 2.x (MCPServer)
 # via a version-detecting import - see its top-of-file comment - so no upper
 # bound is needed here anymore.
-mcp; python_version >= "3.10"
+mcp
 # tt/sync_crypto.py: AES-256-GCM for the optional end-to-end
 # encryption of synchronised data. The key derivation next to it
 # uses hashlib.scrypt and needs nothing extra.
