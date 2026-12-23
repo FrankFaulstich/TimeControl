@@ -3231,3 +3231,62 @@ msgstr "Slovník se nepodařilo přesunout: {error}"
 #, python-brace-format
 msgid "“{word}” cannot be added to the dictionary."
 msgstr "„{word}“ nelze přidat do slovníku."
+
+msgid "image"
+msgstr "obrázek"
+
+msgid "Picture"
+msgstr "Obrázek"
+
+#, python-brace-format
+msgid "“{name}” cannot be put into a note: a picture may have no more than {limit} MB."
+msgstr "„{name}“ nelze vložit do poznámky: obrázek může mít nejvýše {limit} MB."
+
+#, python-brace-format
+msgid "The picture “{name}” could not be read, and is not stored."
+msgstr "Obrázek „{name}“ se nepodařilo přečíst a nebyl uložen."
+
+#, python-brace-format
+msgid "“{name}” cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can."
+msgstr "„{name}“ nelze vložit do poznámky: vložit lze pouze obrázky ve formátu PNG, JPEG, GIF nebo WebP."
+
+msgid "What was pasted cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can."
+msgstr "Vložený obsah nelze přidat do poznámky: vložit lze pouze obrázky ve formátu PNG, JPEG, GIF nebo WebP."
+
+#, python-brace-format
+msgid "A different picture is stored as “{name}” already."
+msgstr "Pod názvem „{name}“ je již uložen jiný obrázek."
+
+#, python-brace-format
+msgid "The picture “{name}” could not be stored: {error}"
+msgstr "Obrázek „{name}“ se nepodařilo uložit: {error}"
+
+#, python-brace-format
+msgid "The picture {name} is not on this computer."
+msgstr "Obrázek {name} není na tomto počítači."
+
+#, python-brace-format
+msgid "The picture {name} is too large to be shown here."
+msgstr "Obrázek {name} je příliš velký, aby se zde dal zobrazit."
+
+msgid ""
+"Pictures pasted into a note did not arrive whole, and are not stored yet. "
+"The note's editor sends them once more by itself; should their references still lead nowhere, paste the pictures again."
+msgstr ""
+"Obrázky vložené do poznámky nedorazily celé a zatím nebyly uloženy. "
+"Editor poznámky je sám odešle ještě jednou; pokud jejich odkazy ani potom nikam nevedou, vložte obrázky znovu."
+
+#, python-brace-format
+msgid "The pictures in the notes could not all be moved: {error}"
+msgstr "Nepodařilo se přesunout všechny obrázky z poznámek: {error}"
+
+#, python-brace-format
+msgid "These pictures stayed in {folder}, because {target} holds different ones of the same name: {names}"
+msgstr "Tyto obrázky zůstaly ve složce {folder}, protože {target} obsahuje jiné obrázky se stejným názvem: {names}"
+
+msgid "Its reference in the note leads nowhere: remove it, or paste the picture again."
+msgstr "Odkaz na něj v poznámce nikam nevede: odstraňte ho, nebo obrázek vložte znovu."
+
+#, python-brace-format
+msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
+msgstr "„{name}“ nebyl uložen: nejde o obrázek ve formátu PNG, JPEG, GIF nebo WebP."

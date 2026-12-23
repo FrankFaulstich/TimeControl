@@ -414,7 +414,7 @@ msgstr "Effacer"
 
 #: sl/SL_Menu.py:1379 sl/SL_Menu.py:2776 sl/SL_Menu.py:2949
 msgid "Notes (Markdown)"
-msgstr "Aucun temps suivi entre le {start_date} et le {end_date}."
+msgstr "Notes (Markdown)"
 
 #: sl/SL_Menu.py:1403
 msgid "Task details updated successfully."
@@ -1262,7 +1262,7 @@ msgstr "tous les jours ouvrables"
 
 #: sl/SL_Menu.py:2762 sl/SL_Menu.py:2933
 msgid "userdefined"
-msgstr "# Rapport de temps journalier : {date}"
+msgstr "défini par l'utilisateur"
 
 #: sl/SL_Menu.py:2762 sl/SL_Menu.py:2933
 msgid "weekly"
@@ -1274,7 +1274,7 @@ msgstr "Fréquence"
 
 #: sl/SL_Menu.py:2770 sl/SL_Menu.py:2945
 msgid "Days"
-msgstr "Aucun temps suivi pour le {date}."
+msgstr "Jours"
 
 #: sl/SL_Menu.py:2774 sl/SL_Menu.py:2947
 msgid "Edit"
@@ -3386,3 +3386,62 @@ msgstr "Le dictionnaire n'a pas pu être déplacé : {error}"
 #, python-brace-format
 msgid "“{word}” cannot be added to the dictionary."
 msgstr "« {word} » ne peut pas être ajouté au dictionnaire."
+
+msgid "image"
+msgstr "image"
+
+msgid "Picture"
+msgstr "Image"
+
+#, python-brace-format
+msgid "“{name}” cannot be put into a note: a picture may have no more than {limit} MB."
+msgstr "« {name} » ne peut pas être inséré dans une note : une image peut faire au plus {limit} Mo."
+
+#, python-brace-format
+msgid "The picture “{name}” could not be read, and is not stored."
+msgstr "L'image « {name} » n'a pas pu être lue et n'a pas été enregistrée."
+
+#, python-brace-format
+msgid "“{name}” cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can."
+msgstr "« {name} » ne peut pas être inséré dans une note : seules les images PNG, JPEG, GIF ou WebP peuvent l'être."
+
+msgid "What was pasted cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can."
+msgstr "Ce qui a été collé ne peut pas être inséré dans une note : seules les images PNG, JPEG, GIF ou WebP peuvent l'être."
+
+#, python-brace-format
+msgid "A different picture is stored as “{name}” already."
+msgstr "Une autre image est déjà enregistrée sous le nom « {name} »."
+
+#, python-brace-format
+msgid "The picture “{name}” could not be stored: {error}"
+msgstr "L'image « {name} » n'a pas pu être enregistrée : {error}"
+
+#, python-brace-format
+msgid "The picture {name} is not on this computer."
+msgstr "L'image {name} n'est pas sur cet ordinateur."
+
+#, python-brace-format
+msgid "The picture {name} is too large to be shown here."
+msgstr "L'image {name} est trop grande pour être affichée ici."
+
+msgid ""
+"Pictures pasted into a note did not arrive whole, and are not stored yet. "
+"The note's editor sends them once more by itself; should their references still lead nowhere, paste the pictures again."
+msgstr ""
+"Les images collées dans une note ne sont pas arrivées entières et n'ont pas encore été enregistrées. "
+"L'éditeur de la note les renvoie de lui-même ; si leurs références ne mènent toujours nulle part, collez à nouveau les images."
+
+#, python-brace-format
+msgid "The pictures in the notes could not all be moved: {error}"
+msgstr "Les images des notes n'ont pas toutes pu être déplacées : {error}"
+
+#, python-brace-format
+msgid "These pictures stayed in {folder}, because {target} holds different ones of the same name: {names}"
+msgstr "Ces images sont restées dans {folder}, car {target} en contient d'autres portant le même nom : {names}"
+
+msgid "Its reference in the note leads nowhere: remove it, or paste the picture again."
+msgstr "Sa référence dans la note ne mène nulle part : supprimez-la ou collez à nouveau l'image."
+
+#, python-brace-format
+msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
+msgstr "« {name} » n'a pas été enregistré : ce n'est pas une image PNG, JPEG, GIF ou WebP."

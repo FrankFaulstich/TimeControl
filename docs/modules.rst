@@ -57,6 +57,12 @@ The Spell Check's Known Words
 .. automodule:: tt.known_words
    :members:
 
+Pictures in the Notes
+~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: tt.note_media
+   :members:
+
 Task Presentation
 -----------------
 

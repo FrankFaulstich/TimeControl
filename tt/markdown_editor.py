@@ -86,9 +86,42 @@ puts it in place of what was typed, and Escape closes the list. Until an
 arrow key has picked one, Enter is what it always is - a new line, or the
 next item of a list: a note is prose, and most lines end in a word that some
 longer one begins with.
+
+THE PICTURES
+------------
+Issue #683. A picture pasted into a note, or a picture file dropped onto
+it, is put in the way GitHub puts one into an issue: the reference to it,
+``![image](media/image-20261217-143005-a1b2c3.png)``, is typed at the caret
+at once, and the picture itself is handed to Python, which stores it under
+that name in the folder beside data.json (tt/note_media.py). The name is
+made up here, so the reference can be typed before Python has the picture.
+Pasted at the end of a line, or onto an empty one, a picture becomes a
+paragraph of its own, so that the preview shows it under the text, as
+GitHub does; in front of text, or in a list item, it goes where the caret
+is (tcPictureInsert()).
+
+The picture goes over much as a known word does - through a field the page
+does not show - as base64, since a field holds text: a text area, though,
+since WebKit cuts a one-line field's value at 524,288 characters. Unlike a
+word, it leaves the focus in the note, which is being written: the note is
+handed over first with Ctrl+Enter, which Streamlit takes as leaving it,
+without it being left (commitNotes()). Every picture read and not yet
+stored goes with every hand-over, as the known words do - up to a size,
+the rest with the next frame - and Python says in the next frame's MEDIA
+which it has dealt with. What is being read is kept on the page, and read
+again by a new frame, since Chromium drops what a frame that has gone was
+still waiting for. One that is not a picture of a kind taken, or too large,
+is not put in at all; Python is told, and says so, under the note.
+
+What comes with HTML that has no picture in it is left to the browser: an
+office program puts the copied text on the clipboard as HTML and also as a
+picture of that text, and the text is what is wanted. A file dropped
+anywhere but on a note is refused: the window would open it in place of the
+app, and the desktop app has no way back.
 """
 
 import json
+import re
 
 # Two spaces. Markdown's own nesting unit for list items, and the one thing
 # that indents identically wherever the note is later read - a tab character
@@ -275,8 +308,11 @@ function tcRun(text, cls) {
    preview: snake_case and an address with two underscores in it are not
    emphasis - and so not checked piece by piece as words (issue #688).
    Hence the lookbehind on the underscore openers and the lookahead after
-   their closers. */
-var TC_INLINE = /(`+)([\s\S]*?)\1|(\*\*|(?<![\p{L}\p{N}_])__)(?![\uFE0E\uFE0F\u20E3])([\s\S]+?)\3(?!(?<=_)[\p{L}\p{N}])|(~~)([\s\S]+?)\5|(\*|(?<![\p{L}\p{N}_])_)(?![\uFE0E\uFE0F\u20E3])([^*_\n]+?)\7(?!(?<=_)[\p{L}\p{N}])|(\[)([^\]\n]*)(\]\()([^)\n]*)(\))/gu;
+   their closers.
+
+   A picture is a link with an exclamation mark in front (issue #683), and
+   the mark is dimmed with the bracket. */
+var TC_INLINE = /(`+)([\s\S]*?)\1|(\*\*|(?<![\p{L}\p{N}_])__)(?![\uFE0E\uFE0F\u20E3])([\s\S]+?)\3(?!(?<=_)[\p{L}\p{N}])|(~~)([\s\S]+?)\5|(\*|(?<![\p{L}\p{N}_])_)(?![\uFE0E\uFE0F\u20E3])([^*_\n]+?)\7(?!(?<=_)[\p{L}\p{N}])|(!?\[)([^\]\n]*)(\]\()([^)\n]*)(\))/gu;
 
 /* Inline markup, on one line, as a string of <span>s.
 
@@ -675,6 +711,111 @@ function tcCompletion(index, text, caret, most, language) {
   typed.words = words;
   return typed;
 }
+
+/* ---- the pictures (issue #683) ------------------------------------------ */
+
+/* What becomes of the files pasted or dropped onto a note: which of them are
+   taken as pictures, by their place among `files`, and which are refused,
+   and why - "kind" for anything but a picture of a kind taken, "size" for
+   one of more than `maxBytes`. `files` are {type, size, name}, `types` the
+   kinds taken, as {type: extension}, and `html` the HTML that came with
+   them, if any.
+
+   Null leaves it all to the browser: when there are no files, and when they
+   come with HTML that has no picture in it. That is what an office program
+   puts on the clipboard - the copied text as HTML, and a picture of it
+   besides - and the text is what is wanted. */
+function tcPicturesToTake(files, types, maxBytes, html) {
+  if (!files.length || (html && !/<img[\s>]/i.test(html))) {
+    return null;
+  }
+  var take = [];
+  var refused = [];
+  files.forEach(function (file, at) {
+    if (!Object.prototype.hasOwnProperty.call(types, file.type)) {
+      refused.push({name: file.name || "", why: "kind"});
+    } else if (file.size > maxBytes) {
+      refused.push({name: file.name || "", why: "size"});
+    } else {
+      take.push(at);
+    }
+  });
+  return {take: take, refused: refused};
+}
+
+/* The name a picture is stored under: "image", when it was put in, to the
+   second, and `random` - six hex digits - so that two in the same second
+   differ. `when` is a Date; the time is the computer's own. */
+function tcPictureName(extension, when, random) {
+  function two(n) {
+    return (n < 10 ? "0" : "") + n;
+  }
+  return "image-" + when.getFullYear() + two(when.getMonth() + 1) + two(when.getDate())
+    + "-" + two(when.getHours()) + two(when.getMinutes()) + two(when.getSeconds())
+    + "-" + random + "." + extension;
+}
+
+/* What a picture is described by, as GitHub does it: the name of its file
+   without the extension - and `fallback`, "image" in the interface's
+   language, for one with no name of its own, as every picture from the
+   clipboard is called "image.png". On one line, without the brackets and
+   backslashes Markdown would read as its own, and no longer than 100
+   characters. */
+function tcPictureAlt(fileName, fallback) {
+  var stem = String(fileName || "").replace(/\.[^.]*$/, "")
+    .replace(/[\[\]\\]/g, "").replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  stem = Array.from(stem).slice(0, 100).join("").trim();
+  return !stem || stem.toLowerCase() === "image" ? fallback : stem;
+}
+
+/* The Markdown for the pictures just put in, {alt, name} each: a reference
+   to each in `folder`, with `between` between two of them. */
+function tcPictureMarkdown(pictures, folder, between) {
+  return pictures.map(function (picture) {
+    return "![" + picture.alt + "](" + folder + "/" + picture.name + ")";
+  }).join(between);
+}
+
+/* Whether a line holds nothing but blanks. */
+function tcBlank(line) {
+  return !/\S/.test(line);
+}
+
+/* How the pictures are put into the note in place of the selection from
+   `start` to `end`: as an action for apply(), the caret after the last of
+   them.
+
+   Where nothing follows on the line - a screenshot pasted under what was
+   just written, or onto a line of its own - each picture becomes a
+   paragraph of its own, with an empty line before and after it, so that
+   the preview shows it under the text, as GitHub does. A single line
+   break would not: to Markdown it is a space, and the picture would stand
+   beside the last word. In front of text, and in a list item or a quote,
+   the pictures go in where the caret is, a space between two: there they
+   are meant to be part of the line. */
+function tcPictureInsert(text, start, end, pictures, folder) {
+  var before = text.slice(0, start);
+  var after = text.slice(end);
+  var lineBefore = before.slice(before.lastIndexOf("\n") + 1);
+  var linesAfter = after.split("\n");
+  if (!tcBlank(linesAfter[0]) || tcListMarker(lineBefore)) {
+    var inline = tcPictureMarkdown(pictures, folder, " ");
+    return {select: [start, end], insert: inline, caret: start + inline.length};
+  }
+  var prefix = "";
+  if (!tcBlank(lineBefore)) {
+    prefix = "\n\n";
+  } else {
+    var above = before.slice(0, before.length - lineBefore.length).replace(/\n$/, "");
+    if (above && !tcBlank(above.slice(above.lastIndexOf("\n") + 1))) {
+      prefix = "\n";
+    }
+  }
+  var suffix = linesAfter.length > 1 && !tcBlank(linesAfter[1]) ? "\n" : "";
+  var block = tcPictureMarkdown(pictures, folder, "\n\n");
+  return {select: [start, end], insert: prefix + block + suffix,
+          caret: start + prefix.length + block.length};
+}
 """
 
 
@@ -687,6 +828,7 @@ _WIRING_JS = r"""
 (function () {
   var KEYS = __KEYS__;
   var SPELL = __SPELL__;
+  var MEDIA = __MEDIA__;
   /* The frame's own document, which the listeners it adds belong to; see
      aliveFrom(). */
   var OWN = typeof document !== "undefined" ? document : null;
@@ -946,39 +1088,51 @@ _WIRING_JS = r"""
     }
   }
 
-  /* Hands a word to Python, which writes it into the file. Through a text
-     field Streamlit draws for the purpose and the page never shows: a
-     script in the page has no other way to reach Python, and a field's
-     value is what Streamlit already sends with a redraw. Its value is set
-     the way React notices a change, and then the field is "left" - which is
-     when Streamlit's text field hands over a changed value. Enter does the
-     same, and is sent as well, in case leaving is ever not enough. */
+  /* The text field or text area something is handed to Python through, by
+     its key, or null while the page has none.
+
+     Through a field Streamlit draws for the purpose and the page never
+     shows: a script in the page has no other way to reach Python, and a
+     field's value is what Streamlit already sends with a redraw. The
+     pictures go through a text area: WebKit cuts what a one-line field
+     holds at 524,288 characters, which a picture of 400 KB is as base64. */
+  function fieldFor(key) {
+    var at = ".st-key-" + (win.CSS && win.CSS.escape ? win.CSS.escape(key) : key);
+    return doc.querySelector(at + " input, " + at + " textarea");
+  }
+
+  /* Puts the value into the field the way React notices a change, and then
+     "leaves" the field - which is when Streamlit's text field and text area
+     hand over a changed value. Enter does the same for a text field, and
+     is sent as well, in case leaving is ever not enough. */
+  function handOver(input, value) {
+    var setter = Object.getOwnPropertyDescriptor((input.tagName === "TEXTAREA"
+      ? win.HTMLTextAreaElement : win.HTMLInputElement).prototype, "value").set;
+    setter.call(input, value);
+    input.dispatchEvent(new win.Event("input", {bubbles: true}));
+    input.dispatchEvent(new win.FocusEvent("focusout", {bubbles: true}));
+    input.dispatchEvent(new win.KeyboardEvent("keypress", {
+      key: "Enter", code: "Enter", keyCode: 13, charCode: 13, which: 13,
+      bubbles: true}));
+  }
+
+  /* Hands a word to Python, which writes it into the file. */
   function learn(area, language, word) {
     win.tcSpellAdded = (win.tcSpellAdded || []).concat(
       [{language: language, word: word.normalize("NFC")}]);
     spellUpdate();
-    var spell = win.tcSpell;
-    var selector = ".st-key-" + (win.CSS && win.CSS.escape
-      ? win.CSS.escape(spell.learnKey) : spell.learnKey) + " input";
-    var input = doc.querySelector(selector);
+    var input = fieldFor(win.tcSpell.learnKey);
     if (!input) {
       return;     /* still used for as long as the page is open */
     }
     /* The note first: a redraw while it has typing Streamlit has not been
        given yet would not carry it. Leaving the field gives it over. */
     area.blur();
-    var setter = Object.getOwnPropertyDescriptor(
-      win.HTMLInputElement.prototype, "value").set;
     /* Every word added and not yet back from the file, not only this one:
        Streamlit keeps only the newest value of a field when two redraws
        are asked for before the first has begun, and the older word would
        be lost with it. Adding a word twice changes nothing. */
-    setter.call(input, JSON.stringify({words: win.tcSpellAdded, at: Date.now()}));
-    input.dispatchEvent(new win.Event("input", {bubbles: true}));
-    input.dispatchEvent(new win.FocusEvent("focusout", {bubbles: true}));
-    input.dispatchEvent(new win.KeyboardEvent("keypress", {
-      key: "Enter", code: "Enter", keyCode: 13, charCode: 13, which: 13,
-      bubbles: true}));
+    handOver(input, JSON.stringify({words: win.tcSpellAdded, at: Date.now()}));
   }
 
   function menuEntry(menu, cls, text, action) {
@@ -1334,6 +1488,403 @@ _WIRING_JS = r"""
     }
   }
 
+  /* ---- the pictures (issue #683) ---------------------------------------
+
+     A picture pasted or dropped onto a note is put in as a reference at
+     once, and read; once all of a paste is read, it goes to Python with
+     every other picture still waiting there, in win.tcMediaPending -
+     {id, name, file, note, data} for a picture, {id, file, why, note} for
+     one refused, so that Python can say why: "name" is the one in the
+     note, "file" the user's own, "note" the key of the note it went into,
+     under which Python says what went wrong. The frame Python draws next
+     says in MEDIA which of them it has dealt with. */
+
+  /* Six random hex digits, for a picture's name and for telling apart the
+     refusals sent. */
+  function randomHex() {
+    var bytes = [0, 0, 0];
+    var crypto = win.crypto;
+    if (crypto && crypto.getRandomValues) {
+      bytes = Array.prototype.slice.call(crypto.getRandomValues(new win.Uint8Array(3)));
+    } else {
+      bytes = bytes.map(function () { return Math.floor(Math.random() * 256); });
+    }
+    return bytes.map(function (byte) {
+      return (byte < 16 ? "0" : "") + byte.toString(16);
+    }).join("");
+  }
+
+  /* The files of a paste or a drop, and the HTML that came with them. A
+     paste holds its files in two places, and some browsers fill only the
+     second: the items, each to be asked for its file while the event is
+     still being handled. */
+  function filesOf(data) {
+    var files = Array.prototype.slice.call(data.files || []);
+    if (!files.length) {
+      Array.prototype.forEach.call(data.items || [], function (item) {
+        var file = item.kind === "file" && item.getAsFile ? item.getAsFile() : null;
+        if (file) {
+          files.push(file);
+        }
+      });
+    }
+    var types = Array.prototype.slice.call(data.types || []);
+    return {files: files,
+            html: types.indexOf("text/html") >= 0 ? data.getData("text/html") || "" : ""};
+  }
+
+  /* Whether a drag carries files - the only thing known of them until they
+     are dropped: WebKit names no file and no type before that. */
+  function carriesFiles(event) {
+    var types = event.dataTransfer && event.dataTransfer.types;
+    return !!types && Array.prototype.indexOf.call(types, "Files") >= 0;
+  }
+
+  /* The picture's bytes as base64, or null if it could not be read. */
+  function readPicture(file, done) {
+    var reader = new win.FileReader();
+    reader.onload = function () {
+      var text = typeof reader.result === "string" ? reader.result : "";
+      var comma = text.indexOf(",");
+      done(comma < 0 ? null : text.slice(comma + 1));
+    };
+    reader.onerror = function () {
+      done(null);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  /* Gives Python what the notes hold without leaving them: Ctrl+Enter,
+     which Streamlit's text area takes as "hand over what is typed", as it
+     does leaving it - but the caret stays where it is. Leaving the note,
+     as learn() does, would hand it over as well, but the note is being
+     written, and a script in this frame may take the focus from it without
+     being let give it back. Streamlit does nothing with a note that holds
+     nothing new; this script's own keys leave Ctrl+Enter alone.
+
+     Handed over, the reference just put in is safe even should the redraw
+     draw the note as a new one - an element above it that came or went -
+     which starts from what Python has. */
+  function commitNotes() {
+    doc.querySelectorAll("textarea[data-tc-md-editor]").forEach(commitNote);
+  }
+
+  /* Not while a composition is under way in the note - an accent made with
+     a dead key, a word from an input method: what Python is handed would
+     be the half-made word, and the redraw that follows could end the
+     composition there. Handed over once it is done (see listen()). */
+  function commitNote(area) {
+    if (area.tcComposing) {
+      area.tcCommitLater = true;
+      return;
+    }
+    area.dispatchEvent(new win.KeyboardEvent("keydown", {
+      key: "Enter", code: "Enter", keyCode: 13, which: 13, ctrlKey: true,
+      bubbles: true, cancelable: true}));
+  }
+
+  /* Python's answer, in the field the pictures go to it through: {"handled":
+     the ids of all it has dealt with, "answered": the "at" of the hand-over
+     it answers} - see _media_answer() in sl/SL_Menu.py. Or null, while the
+     field holds a hand-over, which is not even read: it may be megabytes. */
+  function answer() {
+    var media = win.tcMedia;
+    var input = media ? fieldFor(media.key) : null;
+    var value = input ? input.value : "";
+    if (value.lastIndexOf('{"handled":', 0) !== 0) {
+      return null;
+    }
+    try {
+      var said = JSON.parse(value);
+      return said && Array.isArray(said.handled) ? said : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /* Forgets what Python has dealt with. Once it has answered the newest
+     hand-over, what is left of a paste too large for one goes - but only
+     if Python has dealt with some since, so that nothing is sent again and
+     again, and only once nothing is being read: that sends them itself. */
+  function settle(said) {
+    var waited = (win.tcMediaPending || []).length;
+    win.tcMediaPending = (win.tcMediaPending || []).filter(function (entry) {
+      return said.handled.indexOf(entry.id) < 0;
+    });
+    if (win.tcMediaPending.length < waited) {
+      win.tcMediaSettled = true;
+    }
+    if (said.answered !== win.tcMediaSentAt) {
+      return false;
+    }
+    win.tcMediaRetries = 0;
+    if (win.tcMediaSettled && !(win.tcMediaReading || []).length
+        && win.tcMediaPending.some(function (entry) { return "data" in entry; })) {
+      sendPictures();
+    }
+    return true;
+  }
+
+  /* Looks for Python's answer to the newest hand-over until it is there:
+     soon at first, then less and less often, and not for ever - one that
+     never comes leaves the rest for the next paste. From this frame's own
+     timers, which go with it: a new frame waits in its place (see the end
+     of this script), and only one waits at a time.
+
+     Python having answered an older hand-over, and nothing since, a while
+     after the newest went - some 30 seconds, time enough for one slow to
+     store: the newest never reached it.
+     Streamlit keeps only the newest value of the field when two redraws
+     are asked for at once, and a click elsewhere may send the field's
+     older value along; a hand-over may be cut short on its way, too. What
+     is not dealt with goes again then, twice at most: stored once, a
+     picture is not stored again. */
+  function awaitAnswer() {
+    var waiting = win.tcMediaWaiting = {};
+    var tries = 0;
+    var look = function () {
+      if (win.tcMediaWaiting !== waiting) {
+        return;
+      }
+      var said = answer();
+      if (said && settle(said)) {
+        return;
+      }
+      tries += 1;
+      if (said && tries === 13 && (win.tcMediaRetries || 0) < 2
+          && !(win.tcMediaReading || []).length && (win.tcMediaPending || []).length) {
+        win.tcMediaRetries = (win.tcMediaRetries || 0) + 1;
+        sendPictures();
+        return;
+      }
+      if (tries < 60) {
+        window.setTimeout(look, Math.min(200 * Math.pow(1.5, tries - 1), 5000));
+      }
+    };
+    window.setTimeout(look, 200);
+  }
+
+  /* Sends Python every refusal and picture it has not dealt with yet. Not
+     only the newest: Streamlit keeps only the newest value of the field
+     when two redraws are asked for before the first has begun, and the
+     pictures in the older one would be lost with it. Storing one twice
+     changes nothing. But no more pictures at once than MEDIA.sendMost
+     characters of them - at least one: Streamlit takes no more than 25 MB
+     from the page at once, and closes the connection instead. The rest go
+     once Python has answered that these are dealt with (see awaitAnswer())
+     - and Python is told they will, so that what went wrong with these is
+     still said then. Each hand-over has an "at" of its own, later than the
+     one before, which the answer to it names. */
+  function sendPictures() {
+    var media = win.tcMedia;
+    var pending = win.tcMediaPending || [];
+    var input = media && pending.length ? fieldFor(media.key) : null;
+    if (!input) {
+      return;     /* they wait for the next paste, and its frame */
+    }
+    var pictures = [];
+    var size = 0;
+    var full = false;
+    pending.forEach(function (entry) {
+      if (!("data" in entry) || full) {
+        return;
+      }
+      if (pictures.length && size + entry.data.length > media.sendMost) {
+        full = true;
+        return;
+      }
+      pictures.push(entry);
+      size += entry.data.length;
+    });
+    commitNotes();
+    var at = win.tcMediaSentAt = Math.max(Date.now(), (win.tcMediaSentAt || 0) + 1);
+    win.tcMediaSettled = false;
+    handOver(input, JSON.stringify({
+      pictures: pictures,
+      refused: pending.filter(function (entry) { return !("data" in entry); }),
+      more: full,
+      at: at}));
+    awaitAnswer();
+  }
+
+  /* Reads a picture put into a note, and sends it once nothing else is
+     being read. What is being read is kept on the page's window, not in
+     this frame: a frame is replaced whenever what it is given changes - a
+     word added to the spell check, a mail fetched - and Chromium does not
+     call a function whose frame has gone (see aliveFrom()): a picture
+     still being read would be lost with it, its reference in the note. So
+     every new frame reads again whatever is still being read; whichever
+     read ends first counts. */
+  function startReading(entry) {
+    readPicture(entry.file, function (data) {
+      /* WebKit still calls a frame that has gone - and what it sent from
+         there, nothing would wait for the answer to: its timers went with
+         it. A frame that is there reads it again, or the next one will. */
+      if (!aliveFrom(OWN)) {
+        return;
+      }
+      var reading = win.tcMediaReading || [];
+      var at = reading.indexOf(entry);
+      if (at < 0) {
+        return;     /* read already */
+      }
+      reading.splice(at, 1);
+      /* The user's own name for the file goes along, for what is said if it
+         cannot be stored: the name in the note is made up. */
+      win.tcMediaPending = (win.tcMediaPending || []).concat([data === null
+        ? {id: "refused-" + randomHex(), file: entry.own, why: "read", note: entry.note}
+        : {id: entry.name, name: entry.name, file: entry.own, note: entry.note,
+           data: data}]);
+      if (!reading.length) {
+        sendPictures();
+      }
+    });
+  }
+
+  /* Puts text into a note that does not have the focus - a file dropped
+     onto it from elsewhere, should the page not let this frame give it the
+     focus: typed in, it would go into whatever has. Set the way React
+     notices, as handOver() does; without an undo step, which only typing
+     into the focused note makes. And handed over at once: the note is
+     never left, which is when Streamlit would. */
+  function insertQuietly(area, action) {
+    var value = area.value;
+    var setter = Object.getOwnPropertyDescriptor(
+      win.HTMLTextAreaElement.prototype, "value").set;
+    setter.call(area, value.slice(0, action.select[0]) + action.insert
+                      + value.slice(action.select[1]));
+    area.setSelectionRange(action.caret, action.caret);
+    area.tcApplying = true;
+    try {
+      area.dispatchEvent(new win.Event("input", {bubbles: true}));
+    } finally {
+      area.tcApplying = false;
+    }
+    paint(area);
+    commitNote(area);
+  }
+
+  /* Puts text into the note where its caret is, with the focus. */
+  function put(area, action) {
+    area.focus();
+    if (doc.activeElement === area) {
+      apply(area, action);
+    } else {
+      insertQuietly(area, action);
+    }
+  }
+
+  /* Puts in the references to the files `choice` takes, where the caret
+     is, reads them, and sends them - with those it refuses - to Python. */
+  function takePictures(area, files, choice) {
+    var media = win.tcMedia;
+    var when = new Date();
+    /* Which note it was, so that what goes wrong is said under it. */
+    var note = area.tcKey || "";
+    var refused = choice.refused.map(function (refusal) {
+      return {id: "refused-" + randomHex(), file: refusal.name, why: refusal.why, note: note};
+    });
+    win.tcMediaPending = (win.tcMediaPending || []).concat(refused);
+    win.tcMediaRetries = 0;
+    var pictures = choice.take.map(function (at) {
+      var file = files[at];
+      return {file: file, name: tcPictureName(media.types[file.type], when, randomHex()),
+              alt: tcPictureAlt(file.name, media.labels.picture)};
+    });
+    if (!pictures.length) {
+      sendPictures();
+      return;
+    }
+    put(area, tcPictureInsert(area.value, area.selectionStart, area.selectionEnd,
+                              pictures, media.folder));
+    var reading = pictures.map(function (picture) {
+      return {file: picture.file, name: picture.name, own: picture.file.name || picture.name,
+              note: note};
+    });
+    win.tcMediaReading = (win.tcMediaReading || []).concat(reading);
+    reading.forEach(startReading);
+  }
+
+  /* Files pasted, or dropped: taken as pictures where they are, or left to
+     the browser. Whether they were taken. */
+  function receive(area, data) {
+    var media = win.tcMedia;
+    if (!media || !data) {
+      return false;
+    }
+    var found = filesOf(data);
+    var choice = tcPicturesToTake(found.files.map(function (file) {
+      return {type: file.type, size: file.size, name: file.name};
+    }), media.types, media.maxBytes, found.html);
+    if (!choice) {
+      return false;
+    }
+    takePictures(area, found.files, choice);
+    return true;
+  }
+
+  function onPaste(event) {
+    if (receive(event.currentTarget, event.clipboardData)) {
+      event.preventDefault();
+    }
+  }
+
+  /* A drag with files in it over a note is let drop there: onDrop() decides
+     what becomes of them. */
+  function onDragOver(event) {
+    if (carriesFiles(event)) {
+      event.preventDefault();
+      if (win.tcMedia) {
+        event.dataTransfer.dropEffect = "copy";
+      }
+    }
+  }
+
+  /* Dropped, the pictures go where the caret is, as on GitHub - not where
+     the pointer is, which the textarea does not say. Text that came with
+     files no picture is taken from goes there as well, put in here: the
+     browser, its dragover taken by onDragOver(), would put in nothing -
+     and open the files in place of the app, which it never may. */
+  function onDrop(event) {
+    if (!carriesFiles(event)) {
+      return;     /* text, moved or copied in by the browser */
+    }
+    event.preventDefault();
+    var area = event.currentTarget;
+    if (receive(area, event.dataTransfer)) {
+      return;
+    }
+    var types = Array.prototype.slice.call(event.dataTransfer.types || []);
+    var text = types.indexOf("text/plain") >= 0 ? event.dataTransfer.getData("text/plain") : "";
+    if (text) {
+      put(area, {select: [area.selectionStart, area.selectionEnd], insert: text,
+                 caret: area.selectionStart + text.length});
+    }
+  }
+
+  /* A drag with files in it anywhere but over a note: dropped, the window
+     would open the files in place of the app - and the desktop app has no
+     way back to it. A note's own listeners decide there, as long as the
+     frame that gave them is still there; a file uploader, should the app
+     ever have one, decides for itself. */
+  function guardDrop(event) {
+    if (!carriesFiles(event)) {
+      return;
+    }
+    var target = event.target;
+    if (target && target.dataset && target.dataset.tcMdEditor && aliveFrom(target.tcOwner)) {
+      return;
+    }
+    if (target && target.closest && target.closest('[data-testid="stFileUploader"]')) {
+      return;
+    }
+    event.preventDefault();
+    if (event.type === "dragover" && event.dataTransfer) {
+      /* Not let drop here, and seen to be: the pointer says so. */
+      event.dataTransfer.dropEffect = "none";
+    }
+  }
+
   /* The size a field was dragged to, given back when Streamlit draws it
      again (issue #636). It replaces a field whenever an element above it
      comes or goes - a message, a warning - and the new one starts at the
@@ -1384,8 +1935,17 @@ _WIRING_JS = r"""
     var edited = function (event) { closeMenu(); paint(area); typing(area, event); };
     /* A composition - an accent made with a dead key, a word from an input
        method - offers nothing while it is under way, and the word it ends
-       in once it is done. */
-    var composed = function () { suggest(area); };
+       in once it is done. A hand-over of the note it held back goes then,
+       once the composition's own last change is in (see commitNote()). */
+    var composing = function () { area.tcComposing = true; };
+    var composed = function () {
+      area.tcComposing = false;
+      suggest(area);
+      if (area.tcCommitLater) {
+        area.tcCommitLater = false;
+        win.setTimeout(function () { commitNote(area); }, 0);
+      }
+    };
     var left = function () {
       if (completionFor(area)) {
         closeCompletion();
@@ -1401,8 +1961,10 @@ _WIRING_JS = r"""
     };
     area.tcListeners = [["keydown", onKeyDown], ["contextmenu", onContextMenu],
                         ["scroll", repaint], ["input", edited],
+                        ["compositionstart", composing],
                         ["compositionend", composed], ["blur", left],
-                        ["select", selected]];
+                        ["select", selected], ["paste", onPaste],
+                        ["dragover", onDragOver], ["drop", onDrop]];
     area.tcListeners.forEach(function (pair) {
       area.addEventListener(pair[0], pair[1]);
     });
@@ -1425,6 +1987,7 @@ _WIRING_JS = r"""
   }
 
   function attach(area, key) {
+    area.tcKey = key;
     if (area.dataset.tcMdEditor && aliveFrom(area.tcOwner)) {
       return;     /* set up, by a frame that is still listening */
     }
@@ -1467,6 +2030,18 @@ _WIRING_JS = r"""
     });
   }
   spellUpdate();
+  /* The pictures (issue #683): those still being read are read again from
+     here (see startReading()), and Python's answer to the newest hand-over
+     is waited for from here - an earlier frame's timers went with it. It
+     may be there already: brought by the redraw that brought this frame. */
+  win.tcMedia = MEDIA;
+  if (MEDIA) {
+    (win.tcMediaReading || []).forEach(startReading);
+    var said = answer();
+    if (!(said && settle(said)) && win.tcMediaSentAt && (win.tcMediaPending || []).length) {
+      awaitAnswer();
+    }
+  }
   /* What closes the menu and the word suggestions: a click elsewhere,
      Escape, leaving the window - and what keeps the suggestions under their
      word while the page scrolls. Listened for from this frame once the
@@ -1509,9 +2084,12 @@ _WIRING_JS = r"""
         event.stopPropagation();
       }
     };
+    /* And what keeps a file dropped beside a note from being opened by the
+       window (issue #683): guardDrop(). */
     win.tcSpellMenuListeners = [[doc, "mousedown", outside], [doc, "keydown", escape],
                                 [win, "blur", away], [doc, "scroll", follow],
-                                [win, "resize", follow]];
+                                [win, "resize", follow], [doc, "dragover", guardDrop],
+                                [doc, "drop", guardDrop]];
     win.tcSpellMenuListeners.forEach(function (entry) {
       if (entry[0].addEventListener) {
         entry[0].addEventListener(entry[1], entry[2], true);
@@ -1554,7 +2132,7 @@ _WIRING_JS = r"""
 """
 
 
-def editor_script(keys, indent=INDENT, spell=None):
+def editor_script(keys, indent=INDENT, spell=None, media=None):
     """
     The JavaScript that turns the named fields into Markdown editors.
 
@@ -1568,6 +2146,18 @@ def editor_script(keys, indent=INDENT, spell=None):
                   menu offers them), "labels" ("add", "none", and "names" by
                   language) and "learnKey" (the key of the text field a new
                   word is handed to Python through).
+    :param media: The pictures (issue #683), or None for none: a dict with
+                  "key" (the key of the text area pictures are handed to
+                  Python through, and Python's answer comes back in),
+                  "folder" (where the references point, see
+                  tt/note_media.py), "types" (the kinds of picture taken,
+                  as {type: extension}), "maxBytes" (the most one may have),
+                  "sendMost" (the most characters of pictures handed over at
+                  once) and "labels" ("picture", what one without a name of
+                  its own is described by). Nothing in it may change from
+                  one hand-over to the next: a frame given something new is
+                  loaded anew, and the browser forgets all the page could
+                  undo.
     :return: The script, without any surrounding <script> tag.
     :rtype: str
     """
@@ -1586,11 +2176,18 @@ def editor_script(keys, indent=INDENT, spell=None):
     # The known words are the user's own, and anything at all can end up in
     # them through an older or hand-edited file - hence the same escaping.
     spelled = json.dumps(spell).replace('</', '<\\/')
-    return pure + (_WIRING_JS.replace('__KEYS__', embedded)
-                   .replace('__SPELL__', spelled))
+    # The label is a translation, which anyone may write. Every "<" escaped,
+    # not only the one in "</": "<!--" would hold the tag open past its end
+    # as well.
+    pictured = json.dumps(media).replace('<', '\\u003c')
+    # In one pass: replaced one after the other, a known word or a label
+    # that reads "__MEDIA__" would itself be replaced.
+    values = {'__KEYS__': embedded, '__SPELL__': spelled, '__MEDIA__': pictured}
+    return pure + re.sub(r'__(?:KEYS|SPELL|MEDIA)__', lambda found: values[found.group(0)],
+                         _WIRING_JS)
 
 
-def editor_html(keys, indent=INDENT, spell=None):
+def editor_html(keys, indent=INDENT, spell=None, media=None):
     """
     The same, wrapped for st.components.v1.html().
 
@@ -1599,4 +2196,4 @@ def editor_html(keys, indent=INDENT, spell=None):
              it does, it does to the page around it.
     :rtype: str
     """
-    return '<script>\n%s\n</script>' % editor_script(keys, indent, spell)
+    return '<script>\n%s\n</script>' % editor_script(keys, indent, spell, media)

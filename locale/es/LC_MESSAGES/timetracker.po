@@ -3428,3 +3428,62 @@ msgstr "No se pudo mover el diccionario: {error}"
 #, python-brace-format
 msgid "“{word}” cannot be added to the dictionary."
 msgstr "«{word}» no se puede añadir al diccionario."
+
+msgid "image"
+msgstr "imagen"
+
+msgid "Picture"
+msgstr "Imagen"
+
+#, python-brace-format
+msgid "“{name}” cannot be put into a note: a picture may have no more than {limit} MB."
+msgstr "«{name}» no se puede insertar en una nota: una imagen puede tener como máximo {limit} MB."
+
+#, python-brace-format
+msgid "The picture “{name}” could not be read, and is not stored."
+msgstr "No se pudo leer la imagen «{name}» y no se ha guardado."
+
+#, python-brace-format
+msgid "“{name}” cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can."
+msgstr "«{name}» no se puede insertar en una nota: solo se pueden insertar imágenes en PNG, JPEG, GIF o WebP."
+
+msgid "What was pasted cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can."
+msgstr "Lo pegado no se puede insertar en una nota: solo se pueden insertar imágenes en PNG, JPEG, GIF o WebP."
+
+#, python-brace-format
+msgid "A different picture is stored as “{name}” already."
+msgstr "Ya hay otra imagen guardada con el nombre «{name}»."
+
+#, python-brace-format
+msgid "The picture “{name}” could not be stored: {error}"
+msgstr "No se pudo guardar la imagen «{name}»: {error}"
+
+#, python-brace-format
+msgid "The picture {name} is not on this computer."
+msgstr "La imagen {name} no está en este ordenador."
+
+#, python-brace-format
+msgid "The picture {name} is too large to be shown here."
+msgstr "La imagen {name} es demasiado grande para mostrarla aquí."
+
+msgid ""
+"Pictures pasted into a note did not arrive whole, and are not stored yet. "
+"The note's editor sends them once more by itself; should their references still lead nowhere, paste the pictures again."
+msgstr ""
+"Las imágenes pegadas en una nota no llegaron completas y todavía no se han guardado. "
+"El editor de la nota las envía de nuevo por sí solo; si sus referencias siguen sin llevar a ninguna parte, vuelva a pegar las imágenes."
+
+#, python-brace-format
+msgid "The pictures in the notes could not all be moved: {error}"
+msgstr "No se pudieron mover todas las imágenes de las notas: {error}"
+
+#, python-brace-format
+msgid "These pictures stayed in {folder}, because {target} holds different ones of the same name: {names}"
+msgstr "Estas imágenes se quedaron en {folder}, porque {target} contiene otras distintas con el mismo nombre: {names}"
+
+msgid "Its reference in the note leads nowhere: remove it, or paste the picture again."
+msgstr "Su referencia en la nota no lleva a ninguna parte: elimínela o vuelva a pegar la imagen."
+
+#, python-brace-format
+msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
+msgstr "«{name}» no se ha guardado: no es una imagen en PNG, JPEG, GIF o WebP."

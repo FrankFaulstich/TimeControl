@@ -1392,6 +1392,48 @@ class TestRememberingARollback(unittest.TestCase):
                 self.assertFalse(update.is_declined('4.25'))
 
 
+class TestWhatTheBackupBeforeAnUpdateLeavesOut(unittest.TestCase):
+    """
+    install_update() zips the installation before it unpacks a release over
+    it, for restore_previous_version() to unpack again. What is the user's
+    rather than the code's stays out of it. Run in a scratch directory, as
+    the installation is the working directory.
+    """
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.home)
+
+    def test_the_pictures_in_the_notes(self):
+        """
+        Issue #683: they are kept in a folder named media beside data.json,
+        which is here unless configured otherwise. Zipped, every update would
+        copy all of them once more, and a rollback would bring back pictures
+        deleted since.
+        """
+        picture = os.path.join('media', 'image-20261217-143005-a1b2c3.png')
+        os.makedirs('media')
+        with open(picture, 'wb') as handle:
+            handle.write(b'\x89PNG\r\n\x1a\n' + bytes(40))
+        with open('marker.py', 'w', encoding='utf-8') as handle:
+            handle.write('VERSION = "old"\n')
+        with zipfile.ZipFile(update.UPDATE_ZIP_FILE, 'w') as archive:
+            archive.writestr('Owner-TimeControl-abc/', '')
+            archive.writestr('Owner-TimeControl-abc/marker.py', 'VERSION = "new"\n')
+        update.install_update()
+        with zipfile.ZipFile('prev-version.zip') as backup:
+            names = backup.namelist()
+            self.assertEqual(backup.read('marker.py'), b'VERSION = "old"\n')
+        self.assertEqual([name for name in names if name.split('/')[0] == 'media'], [])
+        with open('marker.py', encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), 'VERSION = "new"\n')
+        # And the update leaves them where they are.
+        with open(picture, 'rb') as handle:
+            self.assertEqual(handle.read(), b'\x89PNG\r\n\x1a\n' + bytes(40))
+
+
 class TestWhichVersionIsWaiting(unittest.TestCase):
     """
     An update.zip does not say who wanted it, so the launcher reads which

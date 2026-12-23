@@ -28,6 +28,7 @@ from tt.sync_messages import (register_error_message, sign_in_error_message,
                               sync_error_message)
 from tt.markdown_editor import editor_html
 from tt import known_words
+from tt import note_media
 from i18n import _
 
 try:
@@ -516,6 +517,16 @@ def navigate_to(menu_name):
     st.session_state.menu = menu_name
     st.rerun()
     
+def _readable(text):
+    """
+    Text as Streamlit can send it to the page: half of a UTF-16 pair on its
+    own - which a file's name may hold, on Windows, or read from a folder
+    on Linux that is not UTF-8 - as "?". Streamlit would fail on it with
+    every run.
+    """
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def set_feedback(message, type='success'):
     """
     Sets a feedback message to be displayed in the header of the next view.
@@ -523,7 +534,7 @@ def set_feedback(message, type='success'):
     :param message: The message text.
     :param type: The type of message ('success', 'info', 'error'). Defaults to 'success'.
     """
-    st.session_state.feedback = {'message': message, 'type': type}
+    st.session_state.feedback = {'message': _readable(message), 'type': type}
 
 @contextlib.contextmanager
 def _settings_section(section_key, label):
@@ -665,63 +676,71 @@ def render_header(title=None, subtitle=None):
     :param subtitle: An optional subtitle.
     """
     st.caption(_("Version {version}").format(version=st.session_state.tracker.get_version()))
-    update_check = st.session_state.get('update_check', {})
-    if update_check.get('available'):
-        col_update_msg, col_update_btn = st.columns([10, 1])
-        with col_update_msg:
-            st.info(_("A new version ({version}) is available.").format(version=update_check['version']))
-        with col_update_btn:
-            # A frozen build cannot replace the .exe it is running from, so
-            # its button only fetches the new one; the swap happens at the
-            # next start (see update.py). Saying "restart and install" there
-            # would promise something this click does not do.
-            frozen = getattr(sys, 'frozen', False)
-            help_text = (_("Download the update and install it at the next start")
-                         if frozen else _("Restart and install the update"))
-            if st.button("⟳", help=help_text, key="update_restart_btn"):
-                # The one way a version the user rolled back from comes back:
-                # by asking for it here. The note that keeps the launcher from
-                # installing it by itself goes once the update is on its way,
-                # or the launcher would discard what was just asked for.
-                if frozen:
-                    with st.spinner(_("Downloading update...")):
-                        downloaded = download_exe_update(update_check['url'])
-                    if downloaded:
-                        forget_declined_version()
-                    set_feedback(
-                        _("Update downloaded. It will be installed the next "
-                          "time you start the application.") if downloaded
-                        else _("The update could not be downloaded."),
-                        'success' if downloaded else 'error')
-                    st.rerun()
-                else:
-                    with st.spinner(_("Downloading update...")):
-                        restart = apply_update(update_check['url'])
-                    if restart and forget_declined_version():
-                        # Ends this process. The launcher installs the
-                        # downloaded zip on its way back in and comes up on
-                        # the new version - see update.request_restart().
-                        request_restart()
-                    if restart:
-                        # Downloaded, but the note is still there, and the
-                        # launcher would throw away what was just asked for.
-                        # Naming the file is the most useful thing to say.
-                        set_feedback(_("Error during update installation: {error}").format(
-                            error=os.path.abspath(DECLINED_UPDATE_FILE)), 'error')
+    # Everything below that comes and goes - an update, a word about the
+    # synchronisation, the feedback of the last change - in one container
+    # that is always there: Streamlit tells blocks apart by their position,
+    # so an element that came or went up here would make every field below
+    # it a new one, its caret lost and the typing not yet handed over with
+    # it (issues #636 and #683). Empty, the container is not drawn at all,
+    # and leaves no gap.
+    with st.container(key="tc_header_notices"):
+        update_check = st.session_state.get('update_check', {})
+        if update_check.get('available'):
+            col_update_msg, col_update_btn = st.columns([10, 1])
+            with col_update_msg:
+                st.info(_("A new version ({version}) is available.").format(version=update_check['version']))
+            with col_update_btn:
+                # A frozen build cannot replace the .exe it is running from, so
+                # its button only fetches the new one; the swap happens at the
+                # next start (see update.py). Saying "restart and install" there
+                # would promise something this click does not do.
+                frozen = getattr(sys, 'frozen', False)
+                help_text = (_("Download the update and install it at the next start")
+                             if frozen else _("Restart and install the update"))
+                if st.button("⟳", help=help_text, key="update_restart_btn"):
+                    # The one way a version the user rolled back from comes back:
+                    # by asking for it here. The note that keeps the launcher from
+                    # installing it by itself goes once the update is on its way,
+                    # or the launcher would discard what was just asked for.
+                    if frozen:
+                        with st.spinner(_("Downloading update...")):
+                            downloaded = download_exe_update(update_check['url'])
+                        if downloaded:
+                            forget_declined_version()
+                        set_feedback(
+                            _("Update downloaded. It will be installed the next "
+                              "time you start the application.") if downloaded
+                            else _("The update could not be downloaded."),
+                            'success' if downloaded else 'error')
+                        st.rerun()
                     else:
-                        set_feedback(_("The update could not be downloaded."), 'error')
-                    st.rerun()
-    render_sync_notice()
-    if title:
-        st.title(title)
-    if subtitle:
-        st.caption(subtitle)
-    if st.session_state.feedback:
-        f = st.session_state.feedback
-        if f['type'] == 'success': st.success(f['message'])
-        elif f['type'] == 'info': st.info(f['message'])
-        elif f['type'] == 'error': st.error(f['message'])
-        st.session_state.feedback = None # Clear after showing
+                        with st.spinner(_("Downloading update...")):
+                            restart = apply_update(update_check['url'])
+                        if restart and forget_declined_version():
+                            # Ends this process. The launcher installs the
+                            # downloaded zip on its way back in and comes up on
+                            # the new version - see update.request_restart().
+                            request_restart()
+                        if restart:
+                            # Downloaded, but the note is still there, and the
+                            # launcher would throw away what was just asked for.
+                            # Naming the file is the most useful thing to say.
+                            set_feedback(_("Error during update installation: {error}").format(
+                                error=os.path.abspath(DECLINED_UPDATE_FILE)), 'error')
+                        else:
+                            set_feedback(_("The update could not be downloaded."), 'error')
+                        st.rerun()
+        render_sync_notice()
+        if title:
+            st.title(title)
+        if subtitle:
+            st.caption(subtitle)
+        if st.session_state.feedback:
+            f = st.session_state.feedback
+            if f['type'] == 'success': st.success(f['message'])
+            elif f['type'] == 'info': st.info(f['message'])
+            elif f['type'] == 'error': st.error(f['message'])
+            st.session_state.feedback = None # Clear after showing
 
 
 def render_sync_notice():
@@ -1730,12 +1749,252 @@ def _move_known_words(old_data_file, new_data_file):
     return None
 
 
-def render_markdown_editor(*keys):
+# The text area the editor hands pictures pasted into a note through (issue
+# #683), and the ids of those dealt with in this session, which Python writes
+# back into it once it has dealt with a hand-over, so that the editor stops
+# sending them: see _media_answer(). Never shown; see tt/markdown_editor.py,
+# sendPictures(). A text area, not a text field: WebKit, the macOS app's
+# engine, cuts what a one-line field holds at 524,288 characters - a picture
+# of 400 KB, as base64 - and every picture handed over with it was lost.
+MEDIA_KEY = "tc_note_picture"
+MEDIA_HANDLED_KEY = "tc_note_picture_handled"
+# What went wrong with the pictures handed over, by the key of the note each
+# went into, to be said under it: see render_picture_problems(). And whether
+# the editor said more of the same paste are on their way, whose run should
+# still say it.
+MEDIA_PROBLEMS_KEY = "tc_note_picture_problems"
+MEDIA_KEEP_KEY = "tc_note_picture_problems_kept"
+# The "at" of the newest hand-over Python has dealt with, for its answer:
+# see _media_answer(). Kept apart from the field, whose value Streamlit
+# forgets once a run does not draw it.
+MEDIA_ANSWERED_KEY = "tc_note_picture_answered"
+
+# Whether this run has said what went wrong with pictures where the editor
+# is: see forget_picture_problems(). The script runs anew with every run.
+_picture_problems_placed = False
+
+# The most characters of pictures, as base64, the editor hands over at once.
+# It sends the rest once these are dealt with. Streamlit 1.68 takes no more
+# than 25 MB from the page at once - every field on it together, the notes
+# among them (server.maxWidgetStateSize, which 1.55 does not know): a larger
+# message closes the connection, and every picture in it is lost. Room for
+# one picture at its largest, as base64 - 13,981,016 characters - and as
+# much as can be for the rest of the page: the mail view has a note for
+# every mail.
+MEDIA_SEND_MOST = 14 * 1000 * 1000
+
+# How many ids of pictures dealt with are remembered. The editor sends again
+# only what it has read and not yet been told of, which is never more than a
+# few pictures - and every id it is told goes out again with every answer.
+MEDIA_HANDLED_MOST = 200
+
+
+def _media_answer():
+    """
+    What Python writes into the field pictures are handed over through, for
+    the editor to read (answer() in tt/markdown_editor.py): the ids of all
+    it has dealt with, and the newest hand-over it has dealt with - its
+    "at" - or None. Every answer names that one: the editor waits for the
+    answer to its newest hand-over, and sends it again should another stay.
+
+    Not with the editor's frame, as it once was: a frame drawn anew loads
+    anew, and WebKit then forgets all the page could undo - the picture just
+    pasted among it. "handled" first: the editor tells an answer from a
+    hand-over by how it begins.
+    """
+    return json.dumps({"handled": list(st.session_state.get(MEDIA_HANDLED_KEY, [])),
+                       "answered": st.session_state.get(MEDIA_ANSWERED_KEY)})
+
+
+def _picture_problem(entry):
+    """
+    What is said of a picture the editor did not take, by why: see
+    tcPicturesToTake(). The file's name as it is, not as Markdown, which the
+    message is: "_draft_.heic" is not "draft.heic" in italics.
+    """
+    name = note_media.escape(entry.get("file")) if isinstance(entry.get("file"), str) else ""
+    why = entry.get("why")
+    if why == "size":
+        return _("“{name}” cannot be put into a note: a picture may have no more than {limit} MB.").format(
+            name=name or _("image"), limit=note_media.MAX_BYTES // (1024 * 1024))
+    if why == "read":
+        return _placed(_("The picture “{name}” could not be read, and is not stored.").format(
+            name=name or _("image")))
+    if name:
+        return _("“{name}” cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can.").format(
+            name=name)
+    return _("What was pasted cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP can.")
+
+
+def _placed(problem):
+    """
+    What is said of a picture whose reference the editor has put into the
+    note already - it does so at once, before the picture is read and
+    handed over (tcPictureInsert()) - and that is not stored after all.
+    """
+    return problem + " " + _("Its reference in the note leads nowhere: remove it, or paste the picture again.")
+
+
+def _store_pictures():
+    """
+    Stores the pictures the editor handed over in the folder beside the data
+    file (tt/note_media.py), and puts Python's answer into the field in
+    their place: see _media_answer().
+
+    What arrives is JSON, {"pictures": [{"id", "name", "file", "note",
+    "data"}, ...], "refused": [{"id", "file", "why", "note"}, ...]}, put
+    there by the script: every picture pasted on the page that it has not
+    been told is dealt with, as base64, and every file it did not take - see
+    sendPictures() in tt/markdown_editor.py. "name" is the one in the note,
+    made up by the editor, "file" the user's own, which is the one a message
+    names, and "note" the key of the note it went into. Each is dealt with
+    once, and its id remembered so the editor stops sending it.
+
+    "more" says the editor holds back pictures of the same paste for the
+    next hand-over: there is a limit to what one may carry. "at" tells one
+    hand-over from another, and is in the answer to it.
+
+    What went wrong is said all at once, under the note - not with
+    set_feedback(), at the top of the page: a message there would move
+    whatever is below it, should it ever stand outside the header's place
+    for messages, and Streamlit draws a field that has moved as a new one
+    (see render_task_fields()), its caret lost. It is added to what is still
+    to be said, not put in its place: a second hand-over may come before the
+    run of the first has said anything. See render_picture_problems().
+    """
+    raw = st.session_state.get(MEDIA_KEY) or ""
+    try:
+        handed = json.loads(raw)
+    except (ValueError, RecursionError):
+        handed = None
+    # The page may hand Python's own answer back - one older than the one
+    # it gave since, sent along with a click elsewhere: it answers nothing.
+    if isinstance(handed, dict) and not ("handled" in handed and "pictures" not in handed):
+        answered = handed.get("at")
+        if isinstance(answered, bool) or not isinstance(answered, (int, float, str)):
+            answered = None
+        st.session_state[MEDIA_ANSWERED_KEY] = answered
+    try:
+        _store_handed(raw, handed)
+    finally:
+        st.session_state[MEDIA_KEY] = _media_answer()
+
+
+def _store_handed(raw, handed):
+    """What _store_pictures() does with a hand-over, read already."""
+    problems = st.session_state.get(MEDIA_PROBLEMS_KEY)
+    if not isinstance(problems, dict):
+        problems = st.session_state[MEDIA_PROBLEMS_KEY] = {}
+
+    def said(entry, problem):
+        note = entry.get("note") if isinstance(entry.get("note"), str) else ""
+        problems.setdefault(note, []).append(problem)
+
+    if not isinstance(handed, dict):
+        # Cut short on its way - which pictures it held, nobody knows.
+        if raw:
+            said({}, _("Pictures pasted into a note did not arrive whole, and are not stored yet. "
+                       "The note's editor sends them once more by itself; should their references still lead "
+                       "nowhere, paste the pictures again."))
+        return
+    if "handled" in handed and "pictures" not in handed:
+        return      # an answer of Python's own, never a hand-over
+    st.session_state[MEDIA_KEEP_KEY] = handed.get("more") is True
+    handled = st.session_state.setdefault(MEDIA_HANDLED_KEY, [])
+
+    pictures = handed.get("pictures") if isinstance(handed.get("pictures"), list) else []
+    refused = handed.get("refused") if isinstance(handed.get("refused"), list) else []
+    for entry in pictures:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
+                or entry["id"] in handled):
+            continue
+        handled.append(entry["id"])
+        name = entry.get("name")
+        data = entry.get("data")
+        if not isinstance(name, str) or not isinstance(data, str):
+            continue
+        own = note_media.escape(entry.get("file") if isinstance(entry.get("file"), str)
+                                and entry.get("file") else name)
+        try:
+            note_media.store(st.session_state.tracker.file_path, name,
+                             note_media.decode(data, name))
+        except note_media.TooLarge:
+            said(entry, _placed(_("“{name}” cannot be put into a note: a picture may have no more than {limit} MB.").format(
+                name=own, limit=note_media.MAX_BYTES // (1024 * 1024))))
+        except note_media.NameTaken:
+            said(entry, _("A different picture is stored as “{name}” already.").format(
+                name=note_media.escape(name)))
+        except note_media.PictureNotStored:
+            said(entry, _placed(_("“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP.").format(
+                name=own)))
+        except OSError as error:
+            said(entry, _placed(_("The picture “{name}” could not be stored: {error}").format(
+                name=own, error=note_media.escape(str(error)))))
+    for entry in refused:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
+                or entry["id"] in handled):
+            continue
+        handled.append(entry["id"])
+        said(entry, _picture_problem(entry))
+    del handled[:-MEDIA_HANDLED_MOST]
+
+
+def _note_media():
+    """What the editor's script is given to take pictures with (issue #683)."""
+    return {
+        "key": MEDIA_KEY,
+        "folder": note_media.FOLDER,
+        "types": note_media.EXTENSIONS,
+        "maxBytes": note_media.MAX_BYTES,
+        "sendMost": MEDIA_SEND_MOST,
+        "labels": {"picture": _("image")},
+    }
+
+
+def _missing_picture(address):
+    """What the preview shows in place of a picture that is not on this computer."""
+    return "*%s*" % _("The picture {name} is not on this computer.").format(
+        name=note_media.escape(address))
+
+
+def _too_large_picture(address):
+    """
+    What the preview shows in place of a picture too large to be shown - one
+    put into the folder by hand, or one too many in a note full of them:
+    see note_media.for_display().
+    """
+    return "*%s*" % _("The picture {name} is too large to be shown here.").format(
+        name=note_media.escape(address))
+
+
+def _move_media(old_data_file, new_data_file):
+    """
+    Takes the pictures in the notes along when the data file moves to
+    another directory (issue #683): the notes refer to them relative to it.
+    See note_media.move_beside().
+
+    :return: What went wrong, to be said with the rest of the move, or None.
+    """
+    try:
+        left = note_media.move_beside(old_data_file, new_data_file)
+    except OSError as error:
+        return _("The pictures in the notes could not all be moved: {error}").format(
+            error=note_media.escape(str(error)))
+    if left:
+        return _("These pictures stayed in {folder}, because {target} holds different ones of the same name: {names}").format(
+            folder=note_media.escape(note_media.folder_beside(old_data_file)),
+            target=note_media.escape(note_media.folder_beside(new_data_file)),
+            names=", ".join(note_media.escape(name) for name in left))
+    return None
+
+
+def render_markdown_editor(*keys, under_each=False):
     """
     Gives the named note fields list continuation, Tab indenting, colour and
     a spell check.
 
-    Call it once per view, with the keys of every notes field on it. The
+    Call it once per view, with the keys of every notes field on it, after
+    anything that may break the run off. The
     order does not matter: the script finds a field by the class Streamlit
     writes its key into, and watches for the ones Streamlit has not drawn
     yet - which is most of them, since a redraw replaces the page.
@@ -1744,10 +2003,17 @@ def render_markdown_editor(*keys):
     a slot in the layout, so the slot is taken back out below; without that
     every notes field would sit under a blank strip. The same goes for the
     text field the spell check hands a new word to Python through (issue
-    #688): it is there for the script, not for anyone to see.
+    #688) and the text area the editor hands a picture pasted into a note
+    through (issue #683): they are there for the script, not for anyone to
+    see. What went wrong with a
+    picture is said under them, which is under the note on the task forms.
 
     See tt/markdown_editor.py for what the script does and why it has to be
-    a script at all, and tt/known_words.py for the known words.
+    a script at all, tt/known_words.py for the known words and
+    tt/note_media.py for the pictures.
+
+    :param under_each: The view says under each note what went wrong with
+        pictures pasted into it (render_picture_problems()).
     """
     st.markdown("""
         <style>
@@ -1758,13 +2024,73 @@ def render_markdown_editor(*keys):
         .st-key-%s {
             display: none !important;
         }
+        .st-key-%s {
+            display: none !important;
+        }
         </style>
-        """ % SPELL_LEARN_KEY, unsafe_allow_html=True)
+        """ % (SPELL_LEARN_KEY, MEDIA_KEY), unsafe_allow_html=True)
     spell = _spell_check()
     if spell is not None:
         st.text_input(_("Add to dictionary"), key=SPELL_LEARN_KEY, label_visibility="collapsed",
                       on_change=_learn_word)
-    components.html(editor_html(keys, spell=spell), height=0)
+    # What the field holds when it is drawn anew - a view without it in
+    # between - is what Python has dealt with already: a new frame of the
+    # editor reads it there.
+    if MEDIA_KEY not in st.session_state:
+        st.session_state[MEDIA_KEY] = _media_answer()
+    st.text_area(_("Picture"), key=MEDIA_KEY, label_visibility="collapsed",
+                 on_change=_store_pictures)
+    components.html(editor_html(keys, spell=spell, media=_note_media()), height=0)
+    # Last, so that coming and going it moves nothing: see _store_pictures().
+    # Under the note on the task forms. A view that says them under each note
+    # itself has done so already; what is left - from a note the editor could
+    # not name, or one no longer on the page - is said here, under them all.
+    render_picture_problems(*([] if under_each else keys), rest=True, besides=keys)
+
+
+def render_picture_problems(*keys, rest=False, besides=()):
+    """
+    Says what went wrong with the pictures pasted into the notes with these
+    keys, under them, in one message: see _store_pictures().
+
+    Said by every run until one has run to its end (see
+    forget_picture_problems()): a run that st.rerun() breaks off - a save
+    of a note further down - is never shown, and would take the message
+    with it.
+
+    :param rest: Say what there is for any note not among keys or besides
+        as well - one the editor could not name, or one no longer on the page.
+    :param besides: The notes whose problems are said elsewhere.
+    """
+    problems = st.session_state.get(MEDIA_PROBLEMS_KEY)
+    if not isinstance(problems, dict):
+        return
+    said = [problem for key in keys for problem in problems.get(key, [])]
+    if rest:
+        said += [problem for key, listed in problems.items()
+                 if key not in keys and key not in besides for problem in listed]
+    if rest:
+        global _picture_problems_placed
+        _picture_problems_placed = True
+    if said:
+        st.error(_readable(" ".join(said)))
+
+
+def forget_picture_problems():
+    """
+    Forgets what went wrong with pictures, once a run has said it: called
+    at the end of the script, which a run broken off never reaches. Said at
+    the end of the page first, should the run have drawn no editor to say
+    it under - a note saved, its view left, in the run the hand-over came
+    with. Unless the editor holds more of the same paste back for the next
+    hand-over: then that one's run says it again, with whatever goes wrong
+    with those.
+    """
+    if not _picture_problems_placed:
+        render_picture_problems(rest=True)
+    if st.session_state.pop(MEDIA_KEEP_KEY, False):
+        return
+    st.session_state.pop(MEDIA_PROBLEMS_KEY, None)
 
 
 def render_progress_css():
@@ -2527,28 +2853,33 @@ def view_email_assignment():
     if 'confirm_delete_email_task_id' not in st.session_state:
         st.session_state.confirm_delete_email_task_id = None
 
-    if 'email_fetched' not in st.session_state:
-        with st.spinner(_("Fetching emails...")):
-            count, error = st.session_state.tracker.fetch_emails_to_tasks()
-            if error:
-                st.error(_("Error fetching emails: {error}").format(error=error))
-            else:
-                if count > 0:
-                    st.success(_("{count} new tasks created from emails.").format(count=count))
+    # Drawn on the first run only - the spinner and what the fetch found -
+    # and so in a container that is there on every run: the mails below
+    # would otherwise all be drawn as new ones on the next, their notes with
+    # them, the caret and what was typed in them lost (issue #683).
+    with st.container():
+        if 'email_fetched' not in st.session_state:
+            with st.spinner(_("Fetching emails...")):
+                count, error = st.session_state.tracker.fetch_emails_to_tasks()
+                if error:
+                    st.error(_("Error fetching emails: {error}").format(error=error))
                 else:
-                    st.info(_("No new emails found."))
+                    if count > 0:
+                        st.success(_("{count} new tasks created from emails.").format(count=count))
+                    else:
+                        st.info(_("No new emails found."))
 
-        # Tasks imported before this due date was tracked (or simply left
-        # unassigned since an earlier day) should show today's date again
-        # whenever this view is opened, instead of a stale or missing one.
-        today_str = datetime.now().date().isoformat()
-        for task in st.session_state.tracker.list_tasks(main_project_name="hide", status_filter='open'):
-            if not task.get('due_date') or task['due_date'] < today_str:
-                st.session_state.tracker.update_task(
-                    "hide", task['task_name'], due_date=today_str, task_id=task.get('id')
-                )
+            # Tasks imported before this due date was tracked (or simply left
+            # unassigned since an earlier day) should show today's date again
+            # whenever this view is opened, instead of a stale or missing one.
+            today_str = datetime.now().date().isoformat()
+            for task in st.session_state.tracker.list_tasks(main_project_name="hide", status_filter='open'):
+                if not task.get('due_date') or task['due_date'] < today_str:
+                    st.session_state.tracker.update_task(
+                        "hide", task['task_name'], due_date=today_str, task_id=task.get('id')
+                    )
 
-        st.session_state.email_fetched = True
+            st.session_state.email_fetched = True
 
     hidden_tasks = st.session_state.tracker.list_tasks(main_project_name="hide", status_filter='open')
 
@@ -2568,12 +2899,13 @@ def view_email_assignment():
         st.markdown(f"**{_('{remaining} of {total} emails still to process').format(remaining=remaining_tasks, total=total_tasks)}**")
         st.progress((total_tasks - remaining_tasks) / total_tasks)
 
+    saved = False
     if not hidden_tasks:
         st.info(_("No unassigned email tasks available."))
     else:
         active_projects = st.session_state.tracker.list_main_projects(status_filter='open')
         project_names = [""] + [p['main_project_name'] for p in active_projects]
-        
+
         for i, task in enumerate(hidden_tasks):
             if i > 0:
                 st.divider()
@@ -2698,16 +3030,30 @@ def view_email_assignment():
                         set_feedback(_("Task details updated successfully."))
                         # Nothing to clear here any more. The separate mirror
                         # of the date is gone, and the widgets pick the saved
-                        # values up by themselves on the next redraw.
-                        st.rerun()
+                        # values up by themselves on the next redraw - after
+                        # the last mail: see below.
+                        saved = True
                     else:
                         st.error(_("Error updating task details."))
-    
+                # What went wrong with a picture pasted into this note, under
+                # it.
+                render_picture_problems(note_key)
+
+    # Drawn again once every mail changed has been saved, not after the first:
+    # two notes may be handed over in one run - a picture pasted into one
+    # while the other has typing, which goes along (see commitNotes() in
+    # tt/markdown_editor.py). Broken off before the second mail is drawn,
+    # the run ends Streamlit's hold on that mail's fields (in 1.55; 1.68
+    # keeps them), and the redraw takes its note from the file again: the
+    # typing gone, or the reference to the picture.
+    if saved:
+        st.rerun()
+
     # One call for the whole list: every imported email has a notes field of
     # its own, and they are all on the page at once.
     if hidden_tasks:
         render_markdown_editor(*[f"email_task_note_{task['id']}"
-                                 for task in hidden_tasks])
+                                 for task in hidden_tasks], under_each=True)
 
     if st.button(_("Back"), use_container_width=True):
         if 'email_fetched' in st.session_state: del st.session_state.email_fetched
@@ -2984,10 +3330,11 @@ def view_settings():
                                     st.error(_("Error moving data: {error}").format(error=e))
                                     feedback_message = None # Prevent navigation on error
                                 else:
-                                    problem = _move_known_words(current_path, safe_path)
-                                    if problem:
-                                        feedback_message += " " + problem
-                                        feedback_type = 'error'
+                                    for problem in (_move_known_words(current_path, safe_path),
+                                                    _move_media(current_path, safe_path)):
+                                        if problem:
+                                            feedback_message += " " + problem
+                                            feedback_type = 'error'
 
                             if feedback_message:
                                 set_feedback(feedback_message, feedback_type)
@@ -4229,10 +4576,16 @@ def render_note_preview(note):
     along with the frame: it is Markdown, and HTML typed into a note is shown
     as text rather than made part of the page.
 
+    A picture pasted into the note (issue #683) is shown from the folder
+    beside the data file, which the page cannot load by itself - see
+    tt/note_media.py, for_display(). The note keeps its reference.
+
     :param note: The note as typed. Empty shows a placeholder instead.
     """
     with st.container(border=True, key="note_preview"):
-        st.markdown(note if note else f"*{_('No notes provided.')}*")
+        st.markdown(note_media.for_display(note, st.session_state.tracker.file_path,
+                                           _missing_picture, _too_large_picture)
+                    if note else f"*{_('No notes provided.')}*")
 
 
 # How often a recurring task comes back, as stored, in the order offered.
@@ -5033,3 +5386,7 @@ with st.sidebar:
     st.markdown("---")
     st.caption("Time Control © 2026")
     st.caption(f"Port: {get_config().get('streamlit_port', 8501)}")
+
+# The end of a run that was not broken off: what it said of the pictures
+# pasted into a note has been seen.
+forget_picture_problems()

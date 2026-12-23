@@ -682,6 +682,7 @@ def install_update():
     # Files/directories to exclude from the backup
     exclude_from_backup = [
         "data.json",          # User data should not be in the backup
+        "media",              # Nor the pictures in the notes (issue #683), kept beside it
         UPDATE_ZIP_FILE,      # The new update file itself
         DECLINED_UPDATE_FILE, # This installation's own note, not its code
         backup_zip_file,      # The old backup file
