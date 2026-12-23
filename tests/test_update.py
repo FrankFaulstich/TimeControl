@@ -1417,8 +1417,9 @@ class TestWhatTheBackupBeforeAnUpdateLeavesOut(unittest.TestCase):
         os.makedirs('media')
         with open(picture, 'wb') as handle:
             handle.write(b'\x89PNG\r\n\x1a\n' + bytes(40))
-        with open('marker.py', 'w', encoding='utf-8') as handle:
-            handle.write('VERSION = "old"\n')
+        # As bytes: Windows would write its own line ends.
+        with open('marker.py', 'wb') as handle:
+            handle.write(b'VERSION = "old"\n')
         with zipfile.ZipFile(update.UPDATE_ZIP_FILE, 'w') as archive:
             archive.writestr('Owner-TimeControl-abc/', '')
             archive.writestr('Owner-TimeControl-abc/marker.py', 'VERSION = "new"\n')
@@ -1427,8 +1428,8 @@ class TestWhatTheBackupBeforeAnUpdateLeavesOut(unittest.TestCase):
             names = backup.namelist()
             self.assertEqual(backup.read('marker.py'), b'VERSION = "old"\n')
         self.assertEqual([name for name in names if name.split('/')[0] == 'media'], [])
-        with open('marker.py', encoding='utf-8') as handle:
-            self.assertEqual(handle.read(), 'VERSION = "new"\n')
+        with open('marker.py', 'rb') as handle:
+            self.assertEqual(handle.read(), b'VERSION = "new"\n')
         # And the update leaves them where they are.
         with open(picture, 'rb') as handle:
             self.assertEqual(handle.read(), b'\x89PNG\r\n\x1a\n' + bytes(40))

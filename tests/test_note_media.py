@@ -15,6 +15,7 @@ but a picture, or anywhere but into the folder.
 """
 
 import base64
+import errno
 import os
 import re
 import shutil
@@ -1482,7 +1483,6 @@ class TestThePreviewAsGfmReadsIt(_Preview):
         note = '![x](m%65dia/x.png)'
         self.assertIn('data:image/png', self.shown(note))
 
-    @unittest.skipIf(os.name == 'nt', 'Windows has no file names with ">" in them')
     def test_an_address_with_parentheses_in_pairs_or_after_a_backslash(self):
         """Markdown takes both, and backslashes and character references for what they stand for."""
         self.put('shot(1).png', PNG)
@@ -1494,6 +1494,7 @@ class TestThePreviewAsGfmReadsIt(_Preview):
         # Not in pairs: the first closes the reference.
         self.assertEqual(self.shown('![p](media/shot(1.png)'), '![p](media/shot(1.png)')
 
+    @unittest.skipIf(os.name == 'nt', 'Windows has no file names with ">" in them')
     def test_an_address_with_angle_brackets_in_it(self):
         """Markdown takes them in an address that does not begin with one: a picture put there by hand."""
         self.put('a>b.png', PNG)
@@ -2137,6 +2138,38 @@ class TestMovingWithTheDataFile(_Scratch):
         self.assertEqual(self.move(), [])
         self.assertEqual(self.read(os.path.join(self.new_media, 'x.png')), PNG)
         self.assertFalse(os.path.exists(self.old_media))
+
+    def test_a_copy_is_closed_before_it_is_removed(self):
+        """Windows removes no file that is open: the copy here was still open when it was removed."""
+        self.put('x.png', PNG, folder=self.new_media)
+        self.put('x.png', PNG, folder=self.old_media)
+        handles = []
+        real_open, real_remove = open, os.remove
+
+        def opening(*args, **kwargs):
+            handles.append(real_open(*args, **kwargs))
+            return handles[-1]
+
+        def removing(path):
+            still_open = [handle.name for handle in handles if not handle.closed
+                          and os.path.abspath(handle.name) == os.path.abspath(path)]
+            self.assertEqual(still_open, [])
+            real_remove(path)
+        with mock.patch('tt.note_media.open', opening, create=True), mock.patch.object(note_media.os, 'remove', removing):
+            self.assertEqual(self.move(), [])
+        self.assertFalse(os.path.exists(self.old_media))
+
+    def test_a_picture_that_could_not_be_moved_is_named(self):
+        """Windows copies a file with an error that names none: the picture is named all the same."""
+        self.put('x.png', PNG, folder=self.new_media)
+        self.put('y.png', PNG, folder=self.old_media)
+        unnamed = OSError(errno.ENOENT, 'The system cannot find the path specified')
+        with mock.patch.object(note_media.shutil, 'move', side_effect=unnamed):
+            with self.assertRaises(OSError) as caught:
+                self.move()
+        self.assertIn(os.path.join(self.old_media, 'y.png'), str(caught.exception))
+        self.assertIn(os.path.join(self.new_media, 'y.png'), str(caught.exception))
+        self.assertEqual(self.read(os.path.join(self.old_media, 'y.png')), PNG)
 
     def test_a_different_picture_under_the_same_name_is_left_on_both_sides(self):
         self.put('x.png', PNG + b'another', folder=self.new_media)

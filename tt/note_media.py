@@ -2243,6 +2243,32 @@ def _html_end(text, begin, next_end):
 _SYSTEM = re.compile(r'(?i)(?:\.DS_Store|\._.*|Thumbs\.db|desktop\.ini)\Z', re.DOTALL)
 
 
+def _move_one(source, target, name):
+    """
+    One of the pictures to the new folder (see move_beside()): whether it
+    went - or was a copy of the one there, and is gone.
+    """
+    if os.path.lexists(target) and _SYSTEM.match(name) and os.path.isfile(source):
+        os.remove(source)
+        return True
+    if not os.path.lexists(target):
+        shutil.move(source, target)
+        return True
+    if not os.path.isfile(source):
+        return False
+    if os.path.exists(target):
+        # Read and closed before it is removed: Windows removes no file
+        # that is open.
+        with open(source, 'rb') as picture:
+            data = picture.read()
+        if not _same_content(target, data):
+            return False
+        os.remove(source)
+        return True
+    shutil.move(source, target)
+    return True
+
+
 def move_beside(old_data_file, new_data_file):
     """
     Takes the pictures along when the data file moves to another directory:
@@ -2259,6 +2285,7 @@ def move_beside(old_data_file, new_data_file):
     :return: The names of the pictures left behind, because the new folder
         has a different one under the same name - empty when all went.
     :raises OSError: A picture could not be moved; those before it were.
+        It names the picture, as Windows' copying of a file does not.
     """
     old = folder_beside(old_data_file)
     new = folder_beside(new_data_file)
@@ -2278,23 +2305,13 @@ def move_beside(old_data_file, new_data_file):
     for name in sorted(os.listdir(old)):
         source = os.path.join(old, name)
         target = os.path.join(new, name)
-        if os.path.lexists(target) and _SYSTEM.match(name) and os.path.isfile(source):
-            os.remove(source)
-            continue
-        if not os.path.lexists(target):
-            shutil.move(source, target)
-            continue
-        if not os.path.isfile(source):
-            left.append(name)
-            continue
-        if os.path.exists(target):
-            with open(source, 'rb') as picture:
-                if _same_content(target, picture.read()):
-                    os.remove(source)
-                else:
-                    left.append(name)
-            continue
-        shutil.move(source, target)
+        try:
+            if not _move_one(source, target, name):
+                left.append(name)
+        except OSError as error:
+            if error.filename is None:
+                error.filename, error.filename2 = source, target
+            raise
     if not left:
         try:
             os.rmdir(old)
