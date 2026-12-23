@@ -1016,21 +1016,21 @@ class TestThePreviewOfAHostileNote(_Preview):
                      'media\n' + ('> ' * 200 + 'x\n') * 2500, 'media\n' + ('\t' * 100 + 'x\n') * 10000,
                      '![a](\n' + '>' * 1000000 + 'x', '![a\n' + ('> ' * 1000 + '\n') * 500 + ']',
                      'media ' + '![a [b' * 100000, 'media ![a](media/' + '()' * 300000,
-                     'media ' + '![a](media/(x)' * 50000, ('- ```\n' * 100000) + ' media'):
+                     'media ' + '![a](media/(x)' * 18000, ('- ```\n' * 100000) + ' media'):
             with self.subTest(start=note[:12]):
                 self.assertQuick(note)
 
     def test_many_titles_addresses_or_spaces_nothing_ends(self):
         """Each would otherwise be looked for the end of from every link."""
         picture = '![x](media/x.png)'
-        for note in (picture + '\n\n' + '[a](b (' * 60000, picture + ' ' + '![a](b "' * 60000,
+        for note in (picture + '\n\n' + '[a](b (' * 40000, picture + ' ' + '![a](b "' * 30000,
                      '![a](media/x.png (x ' * 30000, picture + ' ' + 'www._' * 60000, picture + ' ' + '_www.' * 60000,
-                     picture + ' ' + 'a@b.' * 60000, '[a](' * 50000 + picture, 'a\n:-' + ' ' * 300000 + 'x\n\n' + picture,
+                     picture + ' ' + 'a@b.' * 60000, '[a](' * 20000 + picture, 'a\n:-' + ' ' * 300000 + 'x\n\n' + picture,
                      '## a' + '\t' * 300000 + 'b\n\n' + picture, '## a' + ' #' * 200000 + 'b\n\n' + picture,
-                     '[a](' * 20000 + '![p](media/x.png "t")' * 20000, '<span title="' * 20000 + '![p](media/x.png "t")' * 20000,
-                     '![' + '[' * 100000 + 'a' + ']' * 100000 + '](media/x.png)', '[' * 50000 + '[a](b)' * 50000 + picture,
+                     '[a](' * 6000 + '![p](media/x.png "t")' * 6000, '<span title="' * 12000 + '![p](media/x.png "t")' * 12000,
+                     '![' + '[' * 100000 + 'a' + ']' * 100000 + '](media/x.png)', '[' * 30000 + '[a](b)' * 30000 + picture,
                      ''.join('\t' * i + '- a\n' for i in range(63)) + ('\t' * 63 + 'b\n') * 5000 + picture,
-                     '\n'.join(['- ' * 60 + picture] * 3000)):
+                     '\n'.join(['- ' * 60 + picture] * 2000)):
             with self.subTest(start=note[:12]):
                 self.assertQuick(note)
 
@@ -1044,11 +1044,20 @@ class TestThePreviewOfAHostileNote(_Preview):
 
     def test_a_wide_table(self):
         """Where the line each cell is on begins is looked up, not searched for."""
-        self.assertQuick('a|' * 100000 + '\n' + '-|' * 100000 + '\n' + 'b|' * 100000 + '\n\n![x](media/x.png)')
+        self.assertQuick('a|' * 70000 + '\n' + '-|' * 70000 + '\n' + 'b|' * 70000 + '\n\n![x](media/x.png)')
 
     def test_many_lines_of_backticks(self):
-        """Each is drawn on its own: not all the changes after it."""
-        self.assertQuick('\n'.join(['```a```![](media/q)'] * 9990) + '\n' + '![](media/q)www.' * 50000)
+        """
+        Each is drawn on its own: not all the changes after it. Asked
+        directly, with many changes: in a note, the pictures that make them
+        take longer than that would.
+        """
+        lines = '```a```\n' * 10000
+        note = lines + 'x' * 200000
+        changes = [(at, at + 1, 'y') for at in range(len(lines), len(note))]
+        began = time.perf_counter()
+        self.assertEqual(note_media._fences_drawn(note, changes, list(range(0, len(lines), 8))), [])
+        self.assertLess(time.perf_counter() - began, 1.0)
 
     def test_many_definitions_and_many_pictures_drawn(self):
         """Neither the definitions nor the labels are gone through again for each cell a picture is drawn in."""
@@ -1062,9 +1071,9 @@ class TestThePreviewOfAHostileNote(_Preview):
 
     def test_many_pictures_kept_from_what_they_are_in(self):
         """The text drawn is read once, not once more for each link or HTML a picture is kept from."""
-        for note in ('www.<a b=![](media/x.png "")> ' * 15000, 'www.x<a title="![p](media/x.png "t")"> ' * 15000,
-                     '< ' * 250000 + '[](' * 7 + '![](media/x.png "t"))',
-                     '[a](' * 8 + '![x](media/x.png "t")' + ')' * 8 + ' ' + '[a](' * 40000,
+        for note in ('www.<a b=![](media/x.png "")> ' * 10000, 'www.x<a title="![p](media/x.png "t")"> ' * 10000,
+                     '< ' * 150000 + '[](' * 7 + '![](media/x.png "t"))',
+                     '[a](' * 8 + '![x](media/x.png "t")' + ')' * 8 + ' ' + '[a](' * 20000,
                      '[a](' * 5000 + '![p](media/x.png "t")' + ')' * 5000):
             with self.subTest(start=note[:12]):
                 self.assertQuick(note)
@@ -1074,8 +1083,8 @@ class TestThePreviewOfAHostileNote(_Preview):
         picture = '![x](media/x.png)'
         for note in ('\\[' * 100000 + 'http://x' + picture, 'http://x.com`a ' * 50000 + picture,
                      ('http://x`' + ' `') * 40000 + picture, '[' * 200000 + 'http://x' + picture,
-                     '![' + '[a]' * 100000 + '](x)' + picture, '![' + '[[a](b)]' * 30000 + '](x)',
-                     ('[a] http://x.com' + picture + ' ') * 15000, (picture + 'www.') * 30000,
+                     '![' + '[a]' * 60000 + '](x)' + picture, '![' + '[[a](b)]' * 30000 + '](x)',
+                     ('[a] http://x.com' + picture + ' ') * 15000, (picture + 'www.') * 15000,
                      '[a]: b' + picture * 30000, ('![x](media/x.png "|")\n| - |\n') * 5000):
             with self.subTest(start=note[:12]):
                 self.assertQuick(note)

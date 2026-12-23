@@ -327,6 +327,9 @@ _HTML_NAMES = ('address|article|aside|base|basefont|blockquote|body|caption|cent
 _HTML_BLOCKS = (
     (re.compile(r'<(?:script|pre|style|textarea)(?:[ \t>]|$)', re.I),
      re.compile(r'</(?:script|pre|style|textarea)>', re.I)),
+    # Only "-->" ends a comment, as micromark reads it - not "--!>", which a
+    # browser takes as one: this filters nothing, it finds where Streamlit
+    # shows text as it is.
     (re.compile(r'<!--'), re.compile(r'-->')),
     (re.compile(r'<\?'), re.compile(r'\?>')),
     (re.compile(r'<![A-Za-z]'), re.compile(r'>')),
