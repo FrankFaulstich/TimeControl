@@ -537,6 +537,19 @@ _kept_lock = threading.Lock()
 _MARKDOWN = re.compile(r'([\\`*_{}\[\]()#+\-.!|<>~$&])')
 
 
+def error_text(error):
+    """
+    An OSError as the user reads it: its paths as they are. Python gives them
+    quoted as in code - on Windows, every backslash doubled.
+    """
+    if not isinstance(error, OSError) or error.filename is None or not error.strerror:
+        return str(error)
+    text = '%s: %s' % (error.strerror, os.fsdecode(error.filename))
+    if error.filename2 is not None:
+        text += ' -> %s' % os.fsdecode(error.filename2)
+    return text
+
+
 def escape(text):
     """
     Text as Markdown that shows it as it is: every marker backslashed - a

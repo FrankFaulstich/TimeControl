@@ -1929,7 +1929,7 @@ def _store_handed(raw, handed):
                 name=own)))
         except OSError as error:
             said(entry, _placed(_("The picture “{name}” could not be stored: {error}").format(
-                name=own, error=note_media.escape(str(error)))))
+                name=own, error=note_media.escape(note_media.error_text(error)))))
     for entry in refused:
         if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
                 or entry["id"] in handled):
@@ -1979,7 +1979,7 @@ def _move_media(old_data_file, new_data_file):
         left = note_media.move_beside(old_data_file, new_data_file)
     except OSError as error:
         return _("The pictures in the notes could not all be moved: {error}").format(
-            error=note_media.escape(str(error)))
+            error=note_media.escape(note_media.error_text(error)))
     if left:
         return _("These pictures stayed in {folder}, because {target} holds different ones of the same name: {names}").format(
             folder=note_media.escape(note_media.folder_beside(old_data_file)),

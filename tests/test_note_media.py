@@ -2167,9 +2167,20 @@ class TestMovingWithTheDataFile(_Scratch):
         with mock.patch.object(note_media.shutil, 'move', side_effect=unnamed):
             with self.assertRaises(OSError) as caught:
                 self.move()
-        self.assertIn(os.path.join(self.old_media, 'y.png'), str(caught.exception))
-        self.assertIn(os.path.join(self.new_media, 'y.png'), str(caught.exception))
+        said = note_media.error_text(caught.exception)
+        self.assertIn(os.path.join(self.old_media, 'y.png'), said)
+        self.assertIn(os.path.join(self.new_media, 'y.png'), said)
         self.assertEqual(self.read(os.path.join(self.old_media, 'y.png')), PNG)
+
+    def test_an_error_is_said_with_its_paths_as_they_are(self):
+        """Python quotes them as in code: on Windows, with every backslash doubled."""
+        error = OSError(errno.ENOENT, 'Not found')
+        error.filename, error.filename2 = 'C:\\a\\x.png', 'D:\\b\\x.png'
+        self.assertEqual(note_media.error_text(error), 'Not found: C:\\a\\x.png -> D:\\b\\x.png')
+        error = OSError(errno.ENOENT, 'Not found', b'a/x.png')
+        self.assertEqual(note_media.error_text(error), 'Not found: a/x.png')
+        self.assertEqual(note_media.error_text(OSError('the volume went away')), 'the volume went away')
+        self.assertEqual(note_media.error_text(OSError(errno.ENOSPC, 'No space left')), '[Errno 28] No space left')
 
     def test_a_different_picture_under_the_same_name_is_left_on_both_sides(self):
         self.put('x.png', PNG + b'another', folder=self.new_media)

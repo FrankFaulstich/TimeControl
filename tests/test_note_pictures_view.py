@@ -455,7 +455,7 @@ class TestAPictureHandedOver(_View):
         self.open_edit()
         self.send([_picture(FIRST, RED, file='Grundriss_2.png')])
         self.assertEqual(self.raw_errors(), ['The picture “%s” could not be stored: %s' % (
-            note_media.escape('Grundriss_2.png'), note_media.escape(str(caught.exception))) + LEADS_NOWHERE])
+            note_media.escape('Grundriss_2.png'), note_media.escape(note_media.error_text(caught.exception))) + LEADS_NOWHERE])
         with open(note_media.FOLDER, encoding='utf-8') as handle:
             self.assertEqual(handle.read(), 'not a folder')
         # Said once, and not sent again.
