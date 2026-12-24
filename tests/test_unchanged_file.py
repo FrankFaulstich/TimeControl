@@ -170,6 +170,191 @@ class TestAnUnchangedFileIsNotReadAgain(_OnOneFile):
                                        "Due": True, "Later": False})
 
 
+class TestAFileThatSaysTheSameIsNotTakenInAgain(_OnOneFile):
+    """
+    Issue #650: once the trust window has passed, or the file looks
+    different, its text is read and compared with the one memory was read
+    from or written as. Only a file that says something else is parsed.
+    """
+
+    def parses(self):
+        """Counts the times a text is turned into a document."""
+        return mock.patch('tt.TimeTracker.json.loads', wraps=json.loads)
+
+    def past_the_window(self, tracker=None):
+        (tracker or self.tracker)._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
+
+    def test_past_the_window_its_own_save_is_only_compared(self):
+        """The usual click: minutes after the session's own last save."""
+        self.tracker.add_task("P", "A")
+        document = self.tracker.data
+        self.past_the_window()
+        self.assertFalse(self.tracker.is_current())
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 0)
+        self.assertIs(self.tracker.data, document)
+        self.assertEqual(self.tracker.read_count, 1)
+
+    def test_and_then_trusted_for_another_window(self):
+        """What was compared is as good as read."""
+        self.past_the_window()
+        self.tracker.reload_data()
+        self.assertTrue(self.tracker.is_current())
+
+    def test_also_what_it_read_last(self):
+        self.past_the_window()
+        with self.parses() as parse:
+            self.tracker.reload_data()
+            self.past_the_window()
+            self.tracker.add_task("P", "B")
+        self.assertEqual(parse.call_count, 0)
+        self.assertEqual(_tasks_of(self.path), ["B"])
+
+    def test_a_file_that_says_something_else_is_taken_in(self):
+        """However it looks: here exactly as before, to the nanosecond."""
+        self.tracker.add_task("P", "AAAA")
+        self.rewrite(lambda text: text.replace('"AAAA"', '"BBBB"'))
+        self.tracker._signature = self.tracker._file_signature()
+        self.past_the_window()
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(_names(self.tracker), ["BBBB"])
+        self.assertEqual(self.tracker.read_count, 2)
+
+    def test_another_writer_s_change_is_taken_in_at_once(self):
+        """The file looks different: compared first, within the window too."""
+        self.new_tracker().add_task("P", "Elsewhere")
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual(_names(self.tracker), ["Elsewhere"])
+
+    def test_a_file_put_in_place_with_the_same_text_is_only_compared(self):
+        """A backup put back, a file synced in by a cloud drive."""
+        with open(self.path, encoding='utf-8') as handle:
+            text = handle.read()
+        with open(self.path + '.new', 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        os.replace(self.path + '.new', self.path)
+        self.assertFalse(self.tracker.is_current())
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 0)
+        self.assertTrue(self.tracker.is_current())
+
+    def test_line_ends_are_compared_as_read(self):
+        """What a save on Windows writes: CR LF, read back as LF."""
+        with open(self.path, 'rb') as handle:
+            raw = handle.read()
+        with open(self.path, 'wb') as handle:
+            handle.write(raw.replace(b'\n', b'\r\n'))
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 0)
+
+    def test_memory_that_may_differ_is_never_kept_for_it(self):
+        """A block that changed memory and did not save: the file is parsed."""
+        with self.tracker.exclusive():
+            self.tracker.data["projects"].append(
+                {"main_project_name": "junk", "status": "open", "tasks": []})
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 1)
+        self.assertEqual([p["main_project_name"] for p in self.tracker.data["projects"]], ["P"])
+
+    def test_nor_a_migration_that_could_not_be_saved(self):
+        """Memory is the migrated document, the file the one before it."""
+        with open(self.path, encoding='utf-8') as handle:
+            document = json.load(handle)
+        del document["projects"][0]["uid"]
+        with open(self.path, 'w', encoding='utf-8') as handle:
+            json.dump(document, handle, indent=2)
+        self.tracker._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
+        # Another writer holds the lock: the migration is left for later.
+        with tt.TimeTracker.locked(self.tracker._lock_path(), timeout=1):
+            self.tracker.reload_data()
+        self.assertIn("uid", self.tracker.data["projects"][0])
+        self.assertFalse(self.tracker.is_current())
+        self.past_the_window()
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 1)
+
+    def test_tombstones_past_their_time_still_go(self):
+        """One step of the migration goes by the date, not by what the file says."""
+        self.tracker.add_task("P", "doomed")
+        self.tracker.delete_task("P", "doomed")
+        self.assertEqual(len(self.tracker.data["_deleted"]), 1)
+        self.past_the_window()
+        with mock.patch.object(TimeTracker, 'TOMBSTONE_RETENTION_DAYS', -1), \
+                self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 0)
+        self.assertEqual(self.tracker.data["_deleted"], [])
+        with open(self.path, encoding='utf-8') as handle:
+            self.assertEqual(json.load(handle)["_deleted"], [])
+
+    def test_and_go_only_under_the_lock(self):
+        """
+        Saved as a migration on reading always is: never while another
+        writer holds the file, whose save it would undo.
+        """
+        self.tracker.add_task("P", "doomed")
+        self.tracker.delete_task("P", "doomed")
+        self.past_the_window()
+        with mock.patch.object(TimeTracker, 'TOMBSTONE_RETENTION_DAYS', -1):
+            with tt.TimeTracker.locked(self.tracker._lock_path(), timeout=1):
+                self.tracker.reload_data()
+                with open(self.path, encoding='utf-8') as handle:
+                    self.assertEqual(len(json.load(handle)["_deleted"]), 1)
+                self.assertFalse(self.tracker.is_current())
+            self.tracker.reload_data()
+        with open(self.path, encoding='utf-8') as handle:
+            self.assertEqual(json.load(handle)["_deleted"], [])
+
+    def test_the_text_is_kept_only_while_memory_is_the_file_s(self):
+        """And never two of them at once: on a large document each is tens of megabytes."""
+        self.assertIsNotNone(self.tracker._text)
+        seen = []
+        real_dumps = json.dumps
+
+        def dumps(*args, **kwargs):
+            seen.append(self.tracker._text)
+            return real_dumps(*args, **kwargs)
+        with mock.patch('tt.TimeTracker.json.dumps', dumps):
+            self.tracker.add_task("P", "A")
+        self.assertEqual(seen, [None])
+        with open(self.path, encoding='utf-8') as handle:
+            self.assertEqual(self.tracker._text, handle.read())
+        with self.tracker.exclusive():
+            self.assertIsNone(self.tracker._text)
+
+    def test_nor_while_a_changed_file_is_parsed(self):
+        self.new_tracker().add_task("P", "Elsewhere")
+        seen = []
+        real_loads = json.loads
+
+        def loads(*args, **kwargs):
+            seen.append(self.tracker._text)
+            return real_loads(*args, **kwargs)
+        with mock.patch('tt.TimeTracker.json.loads', loads):
+            self.tracker.reload_data()
+        self.assertEqual(seen, [None])
+        self.assertEqual(_names(self.tracker), ["Elsewhere"])
+
+    def test_a_missing_file_is_not_taken_for_the_last_text(self):
+        """It starts again empty, and is written as such - as it always was."""
+        self.tracker.add_task("P", "A")
+        os.remove(self.path)
+        self.past_the_window()
+        self.tracker.reload_data()
+        self.assertEqual(self.tracker.data["projects"], [])
+        with open(self.path, encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), self.tracker._text)
+
+
 class TestAChangeElsewhereIsSeen(_OnOneFile):
     """The other side: nothing written by anyone else may be missed."""
 

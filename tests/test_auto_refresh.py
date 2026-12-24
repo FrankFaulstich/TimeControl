@@ -249,7 +249,7 @@ class TestAnIdleViewIsLeftAlone(_Ticking):
         self.assertEqual(self.full_runs.call_count, 1)
 
     def test_nor_once_the_last_read_is_too_old_to_trust(self):
-        """Nothing changed; the next click reads the file again anyway."""
+        """Nothing changed; the next click looks at the file again anyway."""
         self.app.session_state.tracker._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
         self._tick()
         self.assertEqual(self.full_runs.call_count, 1)

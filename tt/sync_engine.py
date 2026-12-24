@@ -1257,9 +1257,9 @@ def _offer_staged_snapshot(head, outbox):
     # matters - and the staged file stays in the one format everything else on
     # this disk is in.
     #
-    # Before put_snapshot() rather than inside it: that is where the four
-    # megabyte limit is measured, and the size that has to fit is the sealed
-    # one. Sealing afterwards would leave the check measuring something the
+    # Before put_snapshot() rather than inside it: that is where the
+    # 16 MiB limit is measured (MAX_SNAPSHOT_BYTES), and the size that has
+    # to fit is the sealed one. Sealing afterwards would leave the check measuring something the
     # server never sees.
     sealing, key, account = _sealing()
     if key is not None:

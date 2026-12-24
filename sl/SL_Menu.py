@@ -444,8 +444,9 @@ else:
     # so changes made by another process sharing the same data file - the
     # SOAP server, or the optional MCP server - show up here too, without
     # needing to restart the whole GUI session. The file is only
-    # read again when it has changed since this session last read or wrote
-    # it (issue #640, see TimeTracker.is_current()). _save_data() writes
+    # read again when it may have changed since this session last read or
+    # wrote it (issue #640, see TimeTracker.is_current()), and only taken in
+    # again when it says something else (issue #650). _save_data() writes
     # atomically (temp file + os.replace), but this stays wrapped as a
     # defensive fallback: if the reload ever lands on an unreadable file
     # (e.g. a transient OS/antivirus lock), keep the previously loaded data

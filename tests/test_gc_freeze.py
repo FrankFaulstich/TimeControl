@@ -100,7 +100,19 @@ class TestTheTrackerCountsWhatItReads(_OnOneFile):
         self.tracker.add_main_project("R")
         self.assertEqual(self.tracker.read_count, 2)
 
-    def test_and_one_read_again_because_it_was_read_too_long_ago(self):
+    def test_but_not_one_only_compared_because_it_was_read_too_long_ago(self):
+        """It says what it said: memory is still that document (issue #650)."""
+        self.tracker._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
+        self.tracker.reload_data()
+        self.assertEqual(self.tracker.read_count, 1)
+
+    def test_and_one_that_says_something_else_by_then(self):
+        """Changed where the file's identity, size and times cannot tell."""
+        with open(self.path, encoding='utf-8') as handle:
+            text = handle.read()
+        with open(self.path, 'w', encoding='utf-8') as handle:
+            handle.write(text.replace('"P"', '"Q"'))
+        self.tracker._signature = self.tracker._file_signature()
         self.tracker._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
         self.tracker.reload_data()
         self.assertEqual(self.tracker.read_count, 2)
@@ -170,6 +182,29 @@ class TestFreezingAfterARead(_OnOneFile):
         freeze_after_read(self.tracker)
         self.assertIsNone(gone())
 
+    def test_and_without_a_read_once_the_trust_window_has_passed(self):
+        """
+        Issue #650: a file that says what it said is only compared, and no
+        document is read in. What the last freeze kept still goes within the
+        window, as it did when the file was read again that often.
+        """
+        cycle = Probe()
+        cycle.itself = cycle
+        gone = weakref.ref(cycle)
+        freeze_after_read(self.tracker)
+        del cycle
+        gc.collect()
+        self.assertIsNotNone(gone(), "the freeze did not take")
+        self.tracker._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
+        self.tracker.reload_data()
+        self.assertEqual(self.tracker.read_count, 1)
+        self.assertFalse(freeze_after_read(self.tracker))
+        self.assertIsNotNone(gone())
+        tt.gc_freeze._last_freeze[0] -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
+        self.assertTrue(freeze_after_read(self.tracker))
+        self.assertIsNone(gone())
+        self.assertFalse(freeze_after_read(self.tracker))
+
     def test_freezing_keeps_nothing_alive(self):
         """The document a read replaces goes at once, frozen or not."""
         probe = Probe()
@@ -217,6 +252,7 @@ class TestFreezingAfterARead(_OnOneFile):
             signature = real(tracker)
             return signature[:1] + (0,) + signature[2:]
         with mock.patch.object(TimeTracker, '_file_signature', without_inode):
+            TimeTracker(file_path=self.path, op_outbox=NoOutbox()).add_main_project("Elsewhere")
             self.tracker.reload_data()
             self.assertEqual(self.tracker.read_count, 2)
             with mock.patch.object(tt.gc_freeze, 'gc') as collector:
@@ -289,6 +325,11 @@ class TestTheInterfaceFreezesWhatItReads(unittest.TestCase):
         collector = mock.patch.object(tt.gc_freeze, 'gc')
         self.collector = collector.start()
         self.addCleanup(collector.stop)
+        # A clock that stands still: what is counted here is freezing after a
+        # read, and a slow machine must not add one for the time gone by.
+        clock = mock.patch.object(tt.gc_freeze, 'time')
+        clock.start().monotonic.return_value = 0.0
+        self.addCleanup(clock.stop)
         self.app = AppTest.from_file(VIEW, default_timeout=20)
 
     def _run(self):
@@ -311,10 +352,11 @@ class TestTheInterfaceFreezesWhatItReads(unittest.TestCase):
         self.assertEqual(self._run(), 2)
         self.assertEqual(self._run(), 2)
 
-    def test_or_the_last_read_is_too_old_to_trust(self):
+    def test_nor_when_the_last_read_is_too_old_to_trust(self):
+        """The file is only compared then, and still says the same (issue #650)."""
         self._run()
         self.app.session_state.tracker._read_at -= TimeTracker.TRUST_UNCHANGED_SECONDS + 1
-        self.assertEqual(self._run(), 2)
+        self.assertEqual(self._run(), 1)
 
 
 if __name__ == '__main__':
