@@ -3290,3 +3290,22 @@ msgstr "Odkaz na něj v poznámce nikam nevede: odstraňte ho, nebo obrázek vlo
 #, python-brace-format
 msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
 msgstr "„{name}“ nebyl uložen: nejde o obrázek ve formátu PNG, JPEG, GIF nebo WebP."
+
+#, python-brace-format
+msgid "{shown} of {total} tasks shown"
+msgstr "Zobrazeno {shown} z {total} úkolů"
+
+msgid "Show more"
+msgstr "Zobrazit další"
+
+msgid "Long Lists"
+msgstr "Dlouhé seznamy"
+
+msgid "Tasks shown at first, and added with each “Show more”"
+msgstr "Počet úkolů zobrazených na začátku a přidaných každým „Zobrazit další“"
+
+msgid "Applies to Task Planning and to the list of inactive tasks. In Task Planning the number counts the rows of all groups together; a collapsed group does not count."
+msgstr "Platí pro „Plánování úkolů“ a seznam neaktivních úkolů. V „Plánování úkolů“ se počítají řádky všech skupin dohromady; sbalená skupina se nepočítá."
+
+msgid "List settings saved."
+msgstr "Nastavení seznamů bylo uloženo."

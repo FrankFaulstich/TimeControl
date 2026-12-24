@@ -3348,3 +3348,22 @@ msgstr "Sein Verweis in der Notiz führt ins Leere: Entfernen Sie ihn, oder füg
 #, python-brace-format
 msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
 msgstr "„{name}“ wurde nicht gespeichert: Es ist kein Bild im Format PNG, JPEG, GIF oder WebP."
+
+#, python-brace-format
+msgid "{shown} of {total} tasks shown"
+msgstr "{shown} von {total} Aufgaben angezeigt"
+
+msgid "Show more"
+msgstr "Mehr anzeigen"
+
+msgid "Long Lists"
+msgstr "Lange Listen"
+
+msgid "Tasks shown at first, and added with each “Show more”"
+msgstr "Anzahl der Aufgaben, die zuerst und mit jedem „Mehr anzeigen“ zusätzlich angezeigt werden"
+
+msgid "Applies to Task Planning and to the list of inactive tasks. In Task Planning the number counts the rows of all groups together; a collapsed group does not count."
+msgstr "Gilt für „Aufgabenplanung“ und die Liste der inaktiven Aufgaben. In der Aufgabenplanung zählen die Zeilen aller Gruppen zusammen; eine zugeklappte Gruppe zählt nicht mit."
+
+msgid "List settings saved."
+msgstr "Einstellungen für Listen gespeichert."

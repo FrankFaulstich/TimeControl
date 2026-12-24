@@ -10,6 +10,7 @@
         "enabled": false,
         "above": 20
     },
+    "list_rows": 50,
     "streamlit_port": 8501,
     "window_width": 800,
     "window_height": 600,

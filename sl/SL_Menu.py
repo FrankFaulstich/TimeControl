@@ -1456,6 +1456,10 @@ def _task_planning_body():
     # with no tasks - is a list of its own too, and coming back from it is
     # coming back to the groups (issue #645).
     groups_drawn = _group_visit("task_planning_group_visit", planning_filter)
+    # At most this many rows, for all days or groups together (issue #646):
+    # a long list drew a row of widgets for every one of its tasks.
+    rows_left = _rows_to_draw("task_planning_rows", planning_filter)
+    rows_shown = 0
 
     if tasks:
         if planning_filter == 'weekly':
@@ -1470,14 +1474,18 @@ def _task_planning_body():
                     except (ValueError, TypeError):
                         continue
             
+            listed = sum(len(day) for day in tasks_by_day.values())
             # Start the overview at the current weekday
             current_weekday = datetime.now().weekday()
             for i in range(7):
                 day_idx = (current_weekday + i) % 7
-                if day_idx in tasks_by_day:
+                if day_idx in tasks_by_day and rows_left > 0:
                     st.subheader(weekday_names[day_idx])
+                    day_rows = tasks_by_day[day_idx][:rows_left]
+                    rows_left -= len(day_rows)
+                    rows_shown += len(day_rows)
                     # Layout für jede Aufgabe mit Bearbeiten-Button
-                    for t_idx, task in enumerate(tasks_by_day[day_idx]):
+                    for t_idx, task in enumerate(day_rows):
                         col_task, col_start_btn, col_edit_btn, col_today_btn, col_done_btn = st.columns([10, 1, 1, 1, 1])
                         with col_task:
                             name = task['task_name']
@@ -1538,6 +1546,7 @@ def _task_planning_body():
             # group's rows built, as the today view explains (issue #644).
             # Each filter is a list of its own, and its groups take their
             # defaults afresh when it is picked (issue #645).
+            listed = len(tasks)
             tasks_grouped = {}
             for task in tasks:
                 tasks_grouped.setdefault(task['main_project_name'], []).append(task)
@@ -1553,9 +1562,38 @@ def _task_planning_body():
                 _default_group_states(tasks_grouped, current_work),
                 groups_drawn)
 
+            # The rows are counted against the limit in the order the groups
+            # come, a closed group's not at all - none are built - and the
+            # groups after the last row are left out until "Show more"
+            # reaches them (issue #646). Their states are settled above all
+            # the same, and _settle_group_states() counts them as drawn in
+            # this visit, so the state each is given there goes into the
+            # mirror, as a drawn group's goes in its `finally`: once
+            # Streamlit has dropped the key - after the toolbar's Stop, say -
+            # the mirror is what the settle falls back to, and without this
+            # it would still hold the state from another filter or visit.
+            # Before any row is drawn, since a row's st.rerun() can end the
+            # run before the loop gets to the cut.
+            reached = []
+            budget = rows_left
             for main_proj_name, sub_tasks in tasks_grouped.items():
+                if budget <= 0:
+                    st.session_state.task_planning_expanded_projects[main_proj_name] = (
+                        group_states[main_proj_name])
+                    continue
+                reached.append((main_proj_name, sub_tasks))
+                if group_states[main_proj_name]:
+                    budget -= len(sub_tasks)
+            for main_proj_name, sub_tasks in reached:
                 expander_key = expander_prefix + main_proj_name
                 is_expanded = group_states[main_proj_name]
+                if is_expanded:
+                    drawn = sub_tasks[:rows_left]
+                    rows_left -= len(drawn)
+                    rows_shown += len(drawn)
+                else:
+                    drawn = ()
+                    rows_shown += len(sub_tasks)
                 with st.expander(f"{main_proj_name} ({len(sub_tasks)})", expanded=True, key=expander_key,
                                  on_change=_note_group_choice,
                                  args=("task_planning_group_choices", main_proj_name, expander_key)):
@@ -1566,7 +1604,6 @@ def _task_planning_body():
                     # _settle_group_states() falls back to when Streamlit
                     # drops this expander's key later in the visit.
                     try:
-                        drawn = sub_tasks if is_expanded else ()
                         for t_idx, task in enumerate(drawn):
                             col_task, col_start_btn, col_edit_btn, col_today_btn, col_done_btn = st.columns([10, 1, 1, 1, 1])
                             with col_task:
@@ -1628,6 +1665,7 @@ def _task_planning_body():
                         # nothing told us it changed.
                         st.session_state.task_planning_expanded_projects[main_proj_name] = (
                             st.session_state.get(expander_key, is_expanded))
+        render_show_more("task_planning_rows", rows_shown, listed)
     else:
         st.info(_("No tasks found."))
 
@@ -2485,6 +2523,76 @@ def _settle_group_states(group_names, key_prefix, mirror, choices, defaults, dra
         st.session_state[key] = states[name]
         drawn.add(name)
     return states
+
+
+# How many task rows a long list draws at first, and adds with each "Show
+# more", when the settings give no number (issue #646), and the largest
+# number they can give.
+LIST_ROWS = 50
+LIST_ROWS_MAX = 100000
+
+
+def list_rows_setting(config):
+    """
+    How many task rows a long list draws at first, and adds with each "Show
+    more", as config.json has it (issue #646).
+
+    A number that is not a whole number from 1 to LIST_ROWS_MAX is taken as
+    LIST_ROWS - the settings' number field could not show it.
+
+    :param config: The configuration dictionary.
+    :return: The number of rows.
+    """
+    rows = config.get('list_rows', LIST_ROWS)
+    if (isinstance(rows, bool) or not isinstance(rows, int)
+            or not 1 <= rows <= LIST_ROWS_MAX):
+        return LIST_ROWS
+    return rows
+
+
+def _rows_to_draw(name, shown):
+    """
+    How many task rows a list draws in this run (issue #646): the number
+    from the settings, and as many again for each "Show more" pressed.
+
+    Back to the settings' number with every visit to the screen, as
+    _group_visit() counts them, and whenever the screen lists something
+    else: another Planning filter, or another number of weeks.
+
+    :param name: Where the list keeps the count in session state.
+    :param shown: What the list holds, as far as that can change while it is up.
+    :return: The number of rows.
+    """
+    visit = (st.session_state.get('_screen_visits'), shown)
+    record = st.session_state.get(name)
+    if record is None or record['visit'] != visit:
+        record = {'visit': visit, 'rows': list_rows_setting(config)}
+        st.session_state[name] = record
+    return record['rows']
+
+
+def _show_more(name):
+    """The "Show more" button's on_click: the next rows, in the run it starts."""
+    record = st.session_state.get(name)
+    if record is not None:
+        record['rows'] += list_rows_setting(config)
+
+
+def render_show_more(name, shown, total):
+    """
+    Under a list that was cut short (issue #646): how many of its tasks are
+    shown, and the button that shows the next ones. Nothing under a list
+    that is shown whole.
+
+    :param name: Where the list keeps its count, see _rows_to_draw().
+    :param shown: How many of its tasks the list shows.
+    :param total: How many it holds.
+    """
+    if shown >= total:
+        return
+    st.caption(_("{shown} of {total} tasks shown").format(shown=shown, total=total))
+    st.button(_("Show more"), key=name + "_more", on_click=_show_more, args=(name,),
+              use_container_width=True)
 
 
 def _today_priority_key(task, t_idx):
@@ -3474,6 +3582,28 @@ def view_settings():
                 set_feedback(_("Project group settings saved."))
                 st.rerun()
 
+    with _settings_section("long_lists", _("Long Lists")):
+        with st.form("long_lists_form"):
+            rows = st.number_input(
+                _("Tasks shown at first, and added with each “Show more”"),
+                min_value=1,
+                max_value=LIST_ROWS_MAX,
+                value=list_rows_setting(config),
+                step=1,
+                key="settings_list_rows",
+            )
+            st.caption(_(
+                "Applies to Task Planning and to the list of inactive tasks. "
+                "In Task Planning the number counts the rows of all groups "
+                "together; a collapsed group does not count."
+            ))
+            submitted = st.form_submit_button(_("Save"), use_container_width=True)
+            if submitted:
+                config['list_rows'] = int(rows)
+                save_config(config)
+                set_feedback(_("List settings saved."))
+                st.rerun()
+
     with _settings_section("mcp", _("MCP Server Settings")):
         transport_options = {
             'http': _("HTTP (Streamable HTTP)"),
@@ -4053,7 +4183,9 @@ def view_list_inactive_tasks():
 
     if inactive_list:
         st.markdown(_("Inactive Tasks (> {weeks} weeks):").format(weeks=weeks))
-        for i, item in enumerate(inactive_list):
+        # Not all of a long list at once (issue #646), see _rows_to_draw().
+        drawn = inactive_list[:_rows_to_draw("inactive_tasks_rows", weeks)]
+        for i, item in enumerate(drawn):
             col_info, col_btn = st.columns([10, 1])
             with col_info:
                 st.markdown(f"**{item['main_project']}** / {item['task_name']}")
@@ -4068,32 +4200,66 @@ def view_list_inactive_tasks():
                 if st.button("■", key=f"close_inactive_{i}", help=_("Close Task")):
                     st.session_state.tracker.close_task(item['main_project'], item['task_name'], task_id=item.get('id'))
                     st.rerun()
+        render_show_more("inactive_tasks_rows", len(drawn), len(inactive_list))
     else:
         st.info(_("No tasks found inactive for more than {weeks} weeks.").format(weeks=weeks))
         
     if st.button(_("Back"), use_container_width=True):
         navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
 
+def _as_paragraph(text):
+    """
+    A name as a paragraph of Markdown that shows it as it is (issue #646).
+
+    Its markers escaped, and its white space put the way the page would show
+    it anyway - one space wherever there was any, none at either end - so
+    that no line break in it starts something new, a heading underlined
+    with "===" say, and no indentation turns it into code.
+
+    A colon escaped as well: an address in the name is still a link, as it
+    was, but GFM finds "http://" in the text as written, and then takes the
+    backslashes in front of its dots for part of the address. After "\\:" it
+    finds it in the text as read, without them.
+
+    What Streamlit replaces in the text once Markdown has read it stays as
+    it was before: ":streamlit:", ":material/...:" and arrows such as " -> ".
+    """
+    return note_media.escape(' '.join(text.split())).replace(':', '\\:')
+
+
+def closed_tasks_markdown(tasks):
+    """
+    The closed tasks as one block of Markdown (issue #646): each project's
+    name in bold, followed by the names of its tasks, a paragraph each - as
+    the list was drawn before, one element per paragraph.
+
+    :param tasks: What list_tasks(status_filter='closed') answered, which
+        lists each project's tasks together.
+    :return: The Markdown.
+    """
+    paragraphs = []
+    project = None
+    for task in tasks:
+        if task['main_project_name'] != project:
+            project = task['main_project_name']
+            paragraphs.append('**%s**' % _as_paragraph(project))
+        paragraphs.append(_as_paragraph(task['task_name']))
+    return '\n\n'.join(paragraphs)
+
+
 def view_list_closed_tasks():
     """
     Renders the view listing all closed tasks.
     """
     render_header(_("List All Closed Tasks"))
-    
-    main_projects = st.session_state.tracker.list_main_projects(status_filter='all')
-    found_any = False
-    
-    if main_projects:
-        for mp in main_projects:
-            mp_name = mp['main_project_name']
-            closed_subs = st.session_state.tracker.list_tasks(main_project_name=mp_name, status_filter='closed')
-            if closed_subs:
-                found_any = True
-                st.markdown(f"**{mp_name}**")
-                for sp in closed_subs:
-                    st.markdown(f"{sp['task_name']}")
-    
-    if not found_any:
+
+    # One call for all projects, and one block of Markdown for all of them
+    # (issue #646): an element of its own for every name, and a call of its
+    # own for every project, was what took the time in a long list.
+    closed_tasks = st.session_state.tracker.list_tasks(status_filter='closed')
+    if closed_tasks:
+        st.markdown(closed_tasks_markdown(closed_tasks))
+    else:
         st.info(_("No closed tasks found."))
         
     if st.button(_("Back"), use_container_width=True):
