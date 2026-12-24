@@ -22,6 +22,11 @@ STREAMLIT_MODULE = os.path.join(REPO_ROOT, 'sl', 'SL_Menu.py')
 
 ENHANCER = 'render_markdown_editor'
 
+# The name of the key of the editor's own hidden field, which the pictures
+# pasted into a note are handed over in (issue #683): a text area - an input
+# field cuts a long value short in WebKit - but one that holds no note.
+HANDOVER = 'MEDIA_KEY'
+
 
 def _tree():
     with open(STREAMLIT_MODULE, encoding='utf-8') as handle:
@@ -83,8 +88,10 @@ def _note_areas(tree):
 
     Found by the key rather than by the label, because the label is
     translated and a German installation would read "Notizen (Markdown)".
+    Not the editor's hidden field for pictures: see HANDOVER.
     """
     by_name = _keys_by_name(tree)
+    handover = by_name.get(HANDOVER)
     keys = []
     for call in _calls(tree, 'text_area'):
         for keyword in call.keywords:
@@ -92,7 +99,7 @@ def _note_areas(tree):
                 found = _key(keyword.value, by_name)
                 if found:
                     keys.append(found)
-    return [key for key in keys if 'note' in key]
+    return [key for key in keys if 'note' in key and key != handover]
 
 
 def _enclosing_function(tree, node):

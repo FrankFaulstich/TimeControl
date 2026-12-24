@@ -23,8 +23,10 @@ import contextlib
 import glob
 import os
 import re
+import types
 import unittest
 
+from tt import note_media
 from tt.markdown_editor import editor_script
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -58,6 +60,10 @@ class _Page:
         self.written = []
         self.drawn = []
         self.containers = []
+        # The preview looks for pictures beside the data file (issue #683):
+        # here a directory that is not there, so none is found.
+        self.session_state = types.SimpleNamespace(tracker=types.SimpleNamespace(
+            file_path=os.path.join(REPO_ROOT, 'no-such-directory', 'data.json')))
 
     def markdown(self, body, unsafe_allow_html=False):
         self.written.append(body)
@@ -72,11 +78,16 @@ class _Page:
             self.containers.pop()
 
 
-def _run(name, *args):
-    """Runs name(*args) out of SL_Menu.py against a _Page, and gives that back."""
-    module = ast.Module(body=[_function(_tree(), name)], type_ignores=[])
+def _run(name, *args, also=()):
+    """
+    Runs name(*args) out of SL_Menu.py against a _Page, and gives that back.
+    `also` names the functions of SL_Menu.py it calls.
+    """
+    tree = _tree()
+    module = ast.Module(body=[_function(tree, each) for each in (name,) + tuple(also)],
+                        type_ignores=[])
     page = _Page()
-    namespace = {'st': page, '_': lambda text: text}
+    namespace = {'st': page, '_': lambda text: text, 'note_media': note_media}
     exec(compile(module, SETTINGS_VIEW, 'exec'), namespace)
     namespace[name](*args)
     return page
@@ -276,7 +287,7 @@ class TestThePreviewIsFramed(unittest.TestCase):
     """
 
     def _drawn(self, note):
-        page = _run('render_note_preview', note)
+        page = _run('render_note_preview', note, also=('_missing_picture', '_too_large_picture'))
         self.assertEqual(page.containers, [], "a container was left open")
         return page.drawn
 

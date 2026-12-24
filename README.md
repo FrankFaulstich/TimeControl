@@ -48,6 +48,8 @@ The calendar tab draws the same stretch: a task appears on every day it runs, wi
   - For tasks, a day-by-day list of all time entries.
 - **Inactivity Tracking:** Identify main projects and tasks that have been inactive for a configurable duration (tasks due today or in the future are never counted as inactive, since they're still actively scheduled). The task list also catches the opposite case: a task nobody ever started, whose due date went by at least that same duration ago. Both have to be true of it — a task with no due date says nothing about when it was last wanted, and one that came due this week is late rather than abandoned.
 
+**Pictures in Notes:** Paste a picture from the clipboard into a task's notes, or drop a picture file onto them, and it goes in the way it does on GitHub: the picture is stored in a `media` folder beside `data.json`, and a Markdown reference to it — `![image](media/image-20261217-143005-a1b2c3.png)` — is typed at the cursor. PNG, JPEG, GIF and WebP, up to 10 MB each. The Preview tab shows the picture.
+
 **Local Data Storage:** All project data and time entries are saved in a `data.json` file in the application's directory.
 
 **Synchronisation (optional):** Keep one person's `data.json` in step across their own two or three computers, via a small PHP server — your own, or one somebody has invited you to. Off by default, and everything above works exactly the same without it — see [Synchronising Two Machines](#synchronising-two-machines-) below.
@@ -348,6 +350,8 @@ Once the log has run far enough past its last snapshot, whichever machine is ful
 
 The one thing it costs: a machine out of contact for more than ninety days can see an object it deleted come back, because the deletion has aged out of the snapshot's records and the log no longer reaches back that far. It is visible, and deleting the object again fixes it. The alternative — treating the snapshot as the whole truth and removing anything it does not mention — would silently discard work that was never sent, which is the worse of the two.
 
+Pictures in the notes are not synchronised. Only a note's text goes across, so on another machine its Preview tab says the picture is not on that computer. Copy the `media` folder beside `data.json` if you need them there.
+
 ---
 
 ## Building the Documentation 📚
@@ -396,6 +400,8 @@ msgfmt --check-format --statistics -o locale/de/LC_MESSAGES/timetracker.mo local
 ## Data Storage 🗄️
 
 All your project data, including main projects, tasks, and time entries, is automatically saved in a local file named **`data.json`** in the same directory as the script. This file is created upon the first run if it doesn't exist.
+
+Pictures pasted into the notes are kept in a folder named **`media`** beside `data.json`. A note refers to its pictures relative to it (`media/<name>`), so the two belong together: **Settings → Change Data Storage Location** moves the folder along with the file. Nothing deletes a picture that no note refers to any more — one pasted into a task that was then deleted, say. They stay in the folder.
 
 The `data.json` file has the following structure:
 

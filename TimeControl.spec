@@ -54,6 +54,7 @@ hiddenimports = [
     'tt.gc_freeze',
     'tt.markdown_editor',
     'tt.known_words',
+    'tt.note_media',
     'tt.task_calendar',
     'tt.task_order',
     'tt.task_progress',
