@@ -25,8 +25,12 @@ cycle nobody reaches, such as the module Streamlit ran the freezing run in,
 or a closed browser session - and with it whatever that still refers to, even
 what was made after the freeze. All of it waits for the next freeze, which
 begins by unfreezing and collecting everything. So what can pile up is what
-one freeze kept, and it goes at the next; the interface reads at least every
-TimeTracker.TRUST_UNCHANGED_SECONDS while it is in use. Two hours of a full
+one freeze kept, and it goes at the next. That comes with the next document a
+tracker reads in, and otherwise once TimeTracker.TRUST_UNCHANGED_SECONDS have
+passed since the last one: a file that still says what it said is only
+compared now, not read in again (issue #650), and the freeze that used to come
+with that read every half minute would otherwise wait for another process to
+write. Two hours of a full
 run every five seconds, with a write from another process every minute, ended
 at 305 MB against 308 MB without freezing.
 
@@ -38,6 +42,7 @@ time: what this remembers has to last as long as the process.
 
 import gc
 import threading
+import time
 import weakref
 
 _lock = threading.Lock()
@@ -45,12 +50,15 @@ _lock = threading.Lock()
 # session's tracker is not kept for the sake of a number - and keyed by the
 # tracker itself, not by its id(), which the next session's may reuse.
 _frozen_at = weakref.WeakKeyDictionary()
+# When the last freeze was, by time.monotonic(): it is the whole process's.
+_last_freeze = [float('-inf')]
 
 
 def freeze_after_read(tracker):
     """
     Freezes what is alive if `tracker` has read a document since it was last
-    called with it, and does nothing otherwise.
+    called with it, or the last freeze was longer ago than the tracker's
+    TRUST_UNCHANGED_SECONDS, and does nothing otherwise.
 
     Called on every run of the interface, so that is the usual case, and a
     cheap one. When it does freeze, it pays for one full collection - the one
@@ -65,7 +73,8 @@ def freeze_after_read(tracker):
     :return: True if it froze.
     """
     with _lock:
-        if _frozen_at.get(tracker) == tracker.read_count:
+        due = time.monotonic() - _last_freeze[0] > tracker.TRUST_UNCHANGED_SECONDS
+        if _frozen_at.get(tracker) == tracker.read_count and not due:
             return False
         if not tracker.is_current():
             return False
@@ -73,4 +82,5 @@ def freeze_after_read(tracker):
         gc.collect()
         gc.freeze()
         _frozen_at[tracker] = tracker.read_count
+        _last_freeze[0] = time.monotonic()
         return True
