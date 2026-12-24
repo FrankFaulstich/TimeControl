@@ -800,9 +800,21 @@ def _run_cycle_locked(outbox):
 
     since = _since(state)
 
-    sending = outbox.pending()
+    # Only the front of the queue: no exchange carries more than this, and a
+    # queue of hundreds of thousands - a whole document offered to an empty
+    # server - would otherwise be read, parsed and sealed in full on every
+    # cycle only to send the first few hundred (issue #647).
+    sending = outbox.head(sync_client.MAX_OPS_PER_CALL)
 
     if not sending:
+        # Nothing that can be sent - but perhaps a line that never can, the
+        # end of a write cut short, which would otherwise be counted as
+        # waiting for ever. See Outbox.drop_damaged().
+        try:
+            if outbox.count():
+                outbox.drop_damaged()
+        except (OSError, LockTimeout):
+            pass
         quiet = _nothing_to_do(state, since, outbox)
         if quiet is not None:
             return quiet
@@ -816,9 +828,10 @@ def _run_cycle_locked(outbox):
         wire = _seal_batch(wire, key, account)
     fitted = sync_client.fit_batch(wire)
     batch = sending[:len(fitted)]
+    queued = max(outbox.count(), len(sending))
 
     sync_log.log('push', since=since, sending=len(batch),
-                 queued=len(sending),
+                 queued=queued,
                  bytes=sum(len(json.dumps(o, ensure_ascii=False)) for o in fitted))
     result = sync_client.push(since, fitted)
     if not result.get('ok'):
@@ -957,8 +970,9 @@ def _run_cycle_locked(outbox):
     acknowledged = [lc for lc, seq in seq_of.items() if seq <= reached]
     if complete:
         acknowledged.extend(dups)
+    dropped = 0
     if acknowledged:
-        outbox.drop(acknowledged)
+        dropped = outbox.drop(acknowledged)
         sync_log.log('acknowledged', lcs=len(acknowledged),
                      dups=len(dups), assigned=len(seq_of))
 
@@ -980,7 +994,14 @@ def _run_cycle_locked(outbox):
     sync_log.log('cycle.ok', sent=len(batch), received=len(incoming),
                  head=head, reached=reached)
     return {'ok': True, 'sent': len(batch), 'received': len(incoming),
-            'more': truncated or len(sending) > len(batch)}
+            # Whether this cycle moved anything forward: work of ours taken
+            # off the queue, or the cursor past something new. Counted from
+            # what drop() actually removed rather than from what the server
+            # said it had: the worker carries on without a pause only after
+            # a cycle that did either (see _loop()), and a reply confirming
+            # numbers that are not queued here must not count.
+            'progressed': dropped > 0 or reached > since,
+            'more': truncated or queued > len(batch)}
 
 
 def _wire(op):
@@ -1129,7 +1150,7 @@ def change_passphrase(tracker, config, passphrase):
     if read_inbox():
         return {'ok': False, 'error': 'not_caught_up'}
     try:
-        if tracker.op_outbox is None or tracker.op_outbox.pending():
+        if tracker.op_outbox is None or tracker.op_outbox.has_pending():
             return {'ok': False, 'error': 'not_caught_up'}
     except Exception:
         return {'ok': False, 'error': 'not_caught_up'}
@@ -1213,7 +1234,7 @@ def _offer_staged_snapshot(head, outbox):
         return
 
     try:
-        still_queued = bool(outbox.pending())
+        still_queued = outbox.has_pending()
     except Exception:
         still_queued = True
     if staged != head or still_queued:
@@ -1414,7 +1435,8 @@ def _split_placed(queued, incoming):
     entries answer themselves, since each carries the device and number it was
     sent with.
 
-    :return: (still unplaced, numbers now known to be in the log)
+    :return: (still unplaced, numbers of queued operations now known to be
+             in the log)
     """
     try:
         mine = sync_client.device_identity()['device_uid']
@@ -1425,8 +1447,12 @@ def _split_placed(queued, incoming):
               if op.get('dev') == mine and op.get('lc') is not None}
     if not placed:
         return list(queued), []
+    # Only the numbers still queued. The worker usually drops its own work
+    # before it is applied, and handing drop() numbers that are no longer
+    # there makes it read the whole queue looking for them (issue #647).
+    still = {int(op.get('lc', 0)) for op in queued}
     return ([op for op in queued if int(op.get('lc', 0)) not in placed],
-            sorted(placed))
+            sorted(placed & still))
 
 
 def align_cursor(tracker):
@@ -1569,7 +1595,7 @@ def offer_snapshot(tracker):
     if outbox is None:
         return 0
     try:
-        if outbox.pending():
+        if outbox.has_pending():
             return 0    # unsent work, which will move head out from under this
     except Exception:
         return 0
@@ -1710,8 +1736,20 @@ def _loop(stopping):
                 if outcome.get('ok') and outcome.get('more'):
                     # A backlog too large for one exchange. Carry straight on
                     # rather than waiting out the interval between each batch,
-                    # which would take hours to clear after a long absence.
+                    # which would take hours to clear after a long absence -
+                    # and without the tick below either: two seconds after
+                    # every batch made a re-offer of 13,800 operations take
+                    # 80 seconds instead of 15 (issue #647).
+                    #
+                    # Only after a cycle that got somewhere, though: something
+                    # of ours acknowledged, or the cursor moved past something
+                    # new. A server too busy to take a batch answers with a
+                    # failure, which backs off anyway; one that said yes and
+                    # confirmed nothing would otherwise be asked again without
+                    # a pause, for ever.
                     _wake.set()
+                    if outcome.get('progressed'):
+                        continue
         except Exception:
             # The worker must outlive anything that goes wrong inside it.
             # A cycle that fails is one missed sync; a worker that dies is

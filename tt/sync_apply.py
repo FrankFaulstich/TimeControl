@@ -202,7 +202,7 @@ def _add_tombstone(document, uid, kind, when):
     document["_deleted"].append({"uid": uid, "kind": kind, "at": when})
 
 
-def apply_ops(document, ops, on_conflict=None, now=None, unpushed=()):
+def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None):
     """
     Applies operations from the server to a document, in place.
 
@@ -223,6 +223,18 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=()):
                      sent. Only _settle() reads them, and only to work out
                      which of two running sessions the log will end up
                      calling the later one - see the note there.
+    :param index: An _Index of this document to work with, if the caller has
+                  one already. Only reconcile() passes one: it applies twice
+                  in a row to the same document, and building the lookups
+                  again for the second pass was a tenth of a second wasted on
+                  a large document, on the thread that draws the interface
+                  (issue #647). The index stays current as operations are
+                  applied, and _settle() moves nothing between objects, so for
+                  a document whose uids are unique - which is every document
+                  this app writes - the one the first pass leaves is the one
+                  the second would build. With a uid repeated by hand the
+                  index is approximate anyway, within one call as much as
+                  across two.
     :return: A Report.
     """
     report = Report()
@@ -230,7 +242,8 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=()):
     # cannot answer that: it is naive local time on machines that are allowed
     # to disagree.
     placed = {}
-    index = _Index(document)
+    if index is None:
+        index = _Index(document)
     dead = _tombstones(document)
 
     for op in sorted(ops, key=lambda o: int(o.get("s", 0))):
@@ -443,8 +456,10 @@ def reconcile(document, incoming, local=None, on_conflict=None, now=None):
     unpushed = {op.get('uid') for op in (local or [])
                 if op.get('op') == 'entry.add' and op.get('uid')}
 
+    # One index for both passes - see apply_ops().
+    index = _Index(document)
     report = apply_ops(document, incoming, on_conflict=on_conflict, now=now,
-                       unpushed=unpushed)
+                       unpushed=unpushed, index=index)
     if not local:
         return report
 
@@ -456,7 +471,7 @@ def reconcile(document, incoming, local=None, on_conflict=None, now=None):
         replay.append(op)
 
     second = apply_ops(document, replay, on_conflict=on_conflict, now=now,
-                       unpushed=unpushed)
+                       unpushed=unpushed, index=index)
     return report.absorb(second)
 
 
