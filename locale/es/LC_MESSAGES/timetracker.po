@@ -3487,3 +3487,22 @@ msgstr "Su referencia en la nota no lleva a ninguna parte: elimínela o vuelva a
 #, python-brace-format
 msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
 msgstr "«{name}» no se ha guardado: no es una imagen en PNG, JPEG, GIF o WebP."
+
+#, python-brace-format
+msgid "{shown} of {total} tasks shown"
+msgstr "{shown} de {total} tareas mostradas"
+
+msgid "Show more"
+msgstr "Mostrar más"
+
+msgid "Long Lists"
+msgstr "Listas largas"
+
+msgid "Tasks shown at first, and added with each “Show more”"
+msgstr "Número de tareas que se muestran al principio y que se añaden con cada «Mostrar más»"
+
+msgid "Applies to Task Planning and to the list of inactive tasks. In Task Planning the number counts the rows of all groups together; a collapsed group does not count."
+msgstr "Se aplica a «Planificación de tareas» y a la lista de tareas inactivas. En «Planificación de tareas», el número cuenta las filas de todos los grupos juntas; un grupo contraído no cuenta."
+
+msgid "List settings saved."
+msgstr "Configuración de listas guardada."
