@@ -3464,3 +3464,6 @@ msgstr "S'applique à « Planification des tâches » et à la liste des tâches
 
 msgid "List settings saved."
 msgstr "Paramètres des listes enregistrés."
+
+msgid "The change could not be saved: {error}"
+msgstr "La modification n'a pas pu être enregistrée : {error}"

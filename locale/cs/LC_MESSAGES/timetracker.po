@@ -3309,3 +3309,6 @@ msgstr "Platí pro „Plánování úkolů“ a seznam neaktivních úkolů. V �
 
 msgid "List settings saved."
 msgstr "Nastavení seznamů bylo uloženo."
+
+msgid "The change could not be saved: {error}"
+msgstr "Změnu se nepodařilo uložit: {error}"
