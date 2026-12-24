@@ -42,6 +42,19 @@ def alphabetical_key(name):
     return ("".join(c for c in folded if not unicodedata.combining(c)), name)
 
 
+def _priority(task):
+    """
+    A task's priority as a number to sort by. A writer that does not check
+    may have stored a string or None, and one string among numbers made the
+    sort - and the whole list - fail (issue #651). Taken as the lists show
+    it, from 0 to 9.
+    """
+    try:
+        return min(9, max(0, int(task.get('priority') or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def sort_tasks(tasks, order):
     """
     Returns `tasks` in the requested order, without touching the original.
@@ -54,7 +67,7 @@ def sort_tasks(tasks, order):
     if order == TASK_ORDER_PRIORITY:
         # Descending, and stable, so tasks sharing a priority stay in the
         # order they were created in.
-        tasks.sort(key=lambda t: t.get('priority') or 0, reverse=True)
+        tasks.sort(key=_priority, reverse=True)
     elif order == TASK_ORDER_ALPHABETICAL:
         tasks.sort(key=lambda t: alphabetical_key(t.get('task_name')))
     return tasks

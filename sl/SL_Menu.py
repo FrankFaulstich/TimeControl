@@ -1597,7 +1597,7 @@ def _task_planning_body():
                             if is_active: display_name = f"**{display_name}**"
                             today_info = " ⭐" if task.get('today') else ""
                             recurring_info = " ↻" if task.get('recurring') else ""
-                            priority_info = f" 🔺{task.get('priority', 0)}" if task.get('priority', 0) > 0 else ""
+                            priority_info = _priority_mark(task)
                             marker = task_marker(is_active, is_done)
                             st.markdown(f"{marker}**{task['main_project_name']}**: {display_name}{today_info}{recurring_info}{priority_info}")
                         with col_start_btn:
@@ -1718,7 +1718,7 @@ def _task_planning_body():
                                 due_info = f" ({_('Due')}: {task['due_date']})" if task.get('due_date') else ""
                                 today_info = " ⭐" if task.get('today') else ""
                                 recurring_info = " ↻" if task.get('recurring') else ""
-                                priority_info = f" 🔺{task.get('priority', 0)}" if task.get('priority', 0) > 0 else ""
+                                priority_info = _priority_mark(task)
                                 marker = task_marker(is_active, is_done)
                                 st.markdown(f"{marker}{display_name}{due_info}{today_info}{recurring_info}{priority_info}")
                             with col_start_btn:
@@ -2708,67 +2708,90 @@ def render_show_more(name, shown, total):
               use_container_width=True)
 
 
+def _shown_priority(task):
+    """
+    A task's priority as the lists show it: a whole number from 0 to 9, as
+    the edit form takes it. A writer that does not check may have stored
+    something else, or None - which broke every list it was in (issue #651).
+    """
+    return _whole(task.get('priority'), 0, 0, 9)
+
+
+def _priority_mark(task):
+    """The 🔺 after a task's name in the lists, or nothing for priority 0."""
+    priority = _shown_priority(task)
+    return f" 🔺{priority}" if priority > 0 else ""
+
+
 def _today_priority_key(task, t_idx):
     """
-    The key of a today-view row's priority field, built in one place for
-    the field and for _keep_priorities_typed_into_closed_groups().
+    The key of a today-view row's priority field.
 
     The project name's length comes first, so that no other project and
     task name can add up to the same key where they meet at an
     underscore: 'a' with task 'b_c' and 'a_b' with task 'c' would both be
-    a_b_c without it. The rescue reads the keys of rows it never built,
-    and a key shared with another project's field would hand it that
-    field's value to store.
+    a_b_c without it, and two fields with one key in one run are an error
+    that takes the whole list with it.
     """
     project = task['main_project_name']
     return f"today_priority_{len(project)}_{project}_{task['task_name']}_{t_idx}"
 
 
-def _save_today_priority(task, priority):
-    """Stores a priority entered in a today-view row's priority field."""
-    st.session_state.tracker.update_task(
-        task['main_project_name'],
-        task['task_name'],
-        recurring=task.get('recurring'),
-        frequency=task.get('frequency'),
-        userdefined_days=task.get('userdefined_days'),
-        priority=priority,
-        task_id=task.get('id'),
-    )
-
-
-def _keep_priorities_typed_into_closed_groups(groups, states, mirror):
+def _today_priority_cb(widget_key, project, task_name, task_id):
     """
-    Stores a priority that reaches the server in the run that closes its
-    group (issue #644).
+    Stores what the user set in a today-view row's priority field, as the
+    field's on_change callback (issue #651).
 
-    A priority field hands in its value when it loses focus - which a click
-    on the group's header makes it do - or straight from its +/- buttons. If
-    that run and the click's are one, because the click came while the run
-    was still on its way or a tap sent both at once, the group is closed by
-    the time its rows would be built, and its fields are never built with
-    them. For that one run the value is still in session state under the
-    field's key, so it is taken from there; in any later run a row that was
-    not built has nothing there, and nothing is stored.
+    The field used to be compared with the stored priority on every run, and
+    whatever differed was saved. But a keyed number_input ignores value=
+    once it exists, so a priority changed elsewhere - by the MCP, REST or
+    SOAP server, or another machine through sync - left the field holding
+    the old one, and the next run saved that back and sent it on as a
+    change. Now the field is seeded with follow_stored_value(), and only a
+    change the user made is stored: Streamlit calls this only for a value
+    the browser sends that differs from what the field last held. One case
+    is left, and it is narrow: a browser that has not yet drawn the run in
+    which a change from elsewhere arrived still holds the old value, and a
+    click in those few milliseconds sends it along. Telling that apart from
+    a user who sets the old value again on purpose - undoing the change
+    with the - button - is not possible here, and swallowing the second
+    would be worse than the first.
 
-    So only the groups that are closed now but were open when last drawn
-    are looked through. This is called before any group is drawn, so the
-    mirror still holds the state each group was last drawn with, and a
-    group whose fields were built was drawn open.
+    Streamlit calls it before the run, with what the field was registered
+    with in the run that drew it. So a value that arrives in the run that
+    closes its group, whose fields that run does not build, is stored all
+    the same (issue #644), and so is one whose row has moved since.
 
-    :param groups: The today view's tasks, by project name, in the order
-        they are drawn in.
-    :param states: Each group's state, from _settle_group_states().
-    :param mirror: The tab's dict of remembered states, not yet updated
-        by this run.
+    Only the priority, and the task by its id: what the row was drawn with
+    may be out of date by now, and update_task() reads the file again
+    under the lock. The user's value wins over one that came from elsewhere
+    in the same moment - it is the one somebody just chose, open group or
+    closing one. A task moved to another project or deleted since is not
+    found, and nothing is stored; nor is anything when the file cannot be
+    written, which is reported as for the row's buttons.
+
+    Whatever happened, the field is seeded again from the document at the
+    next run: after a failure it goes back to the stored priority rather
+    than show a value that is not saved, and after a save its key may by
+    then be another task's - two tasks of one name in one project that
+    swap places as the list is sorted by priority - which must not show
+    this one's value.
+
+    :param widget_key: The field's key, from _today_priority_key().
+    :param project: The task's project when the row was drawn.
+    :param task_name: The task's name when the row was drawn.
+    :param task_id: The task's id, which survives a rename.
     """
-    for name, sub_tasks in groups.items():
-        if states[name] or not mirror.get(name, True):
-            continue
-        for t_idx, task in enumerate(sub_tasks):
-            typed = st.session_state.get(_today_priority_key(task, t_idx))
-            if typed is not None and typed != task.get('priority', 0):
-                _save_today_priority(task, typed)
+    value = st.session_state.get(widget_key)
+    if value is None:
+        return
+    try:
+        st.session_state.tracker.update_task(
+            project, task_name, priority=int(value), task_id=task_id)
+    except (LockTimeout, OSError) as error:
+        _report_unsaved(error)
+    # Forgotten, so that follow_stored_value() seeds the field anew.
+    st.session_state.pop(widget_key + '__seen', None)
 
 
 def _today_tasks_body():
@@ -2948,9 +2971,8 @@ def _today_tasks_body():
         # about). The callback given here notes the state the user clicked
         # (issue #645), which the group keeps from then on; the others take
         # their default at the start of each visit. The state each group was
-        # drawn with is mirrored into a plain session-state dict, for the
-        # priority rescue below and for when Streamlit drops an expander's
-        # key in the middle of a visit. How the state is handed back to the
+        # drawn with is mirrored into a plain session-state dict, for when
+        # Streamlit drops an expander's key in the middle of a visit. How the state is handed back to the
         # expander, and why for all groups before any is drawn, is explained
         # in _settle_group_states() (issues #644 and #645).
         if "today_view_expanded_projects" not in st.session_state:
@@ -2963,9 +2985,6 @@ def _today_tasks_body():
             st.session_state.today_view_group_choices,
             _default_group_states(today_tasks_grouped, current_work),
             groups_drawn)
-        _keep_priorities_typed_into_closed_groups(
-            today_tasks_grouped, group_states, st.session_state.today_view_expanded_projects)
-
         for main_proj_name, sub_tasks in today_tasks_grouped.items(): # Grouped by main project
             expander_key = expander_prefix + main_proj_name
             is_expanded = group_states[main_proj_name]
@@ -2973,17 +2992,16 @@ def _today_tasks_body():
                              on_change=_note_group_choice,
                              args=("today_view_group_choices", main_proj_name, expander_key)):
                 # The mirror is updated in a `finally` because the run can
-                # end inside this group: a priority field's st.rerun() raises
-                # to unwind the script (the buttons beside it have callbacks
-                # since issue #648, and do not), and so does a newer click
-                # that interrupts the run while it is still drawing the
-                # rows. It has to hold the state each group was drawn with
-                # all the same, for its two readers: _settle_group_states(),
-                # which falls back to it when Streamlit drops this
-                # expander's key later in the visit, and the priority
-                # rescue above, which tells by it which groups were open.
-                # A state the user clicked does not depend on it - that is
-                # in today_view_group_choices before the run (issue #645).
+                # end inside this group: a newer click that interrupts the
+                # run while it is still drawing the rows raises to unwind
+                # the script. (The row's widgets have callbacks - the
+                # buttons since issue #648, the priority since #651 - and
+                # end no run themselves.) It has to hold the state each
+                # group was drawn with all the same, for
+                # _settle_group_states(), which falls back to it when
+                # Streamlit drops this expander's key later in the visit. A
+                # state the user clicked does not depend on it - that is in
+                # today_view_group_choices before the run (issue #645).
                 try:
                     # The rows of a closed group are not built at all. The
                     # expander would only hide them - every widget, some 94
@@ -3004,19 +3022,26 @@ def _today_tasks_body():
                             if is_active: display_name = f"**{display_name}**"
                             due_info = f" ({_('Due')}: {task['due_date']})" if task.get('due_date') else ""
                             recurring_info = " ↻" if task.get('recurring') else ""
-                            priority_info = f" 🔺{task.get('priority', 0)}" if task.get('priority', 0) > 0 else ""
+                            priority_info = _priority_mark(task)
                             marker = task_marker(is_active, is_done)
                             st.markdown(f"{marker}{display_name}{due_info}{recurring_info}{priority_info}")
                         with col_priority:
-                            new_priority = st.number_input(
-                                _("Priority"), min_value=0, max_value=9,
-                                value=task.get('priority', 0), step=1,
-                                key=_today_priority_key(task, t_idx),
+                            # Seeded from the document rather than given
+                            # value=, which a keyed field ignores once it
+                            # exists, and stored only when the user changes
+                            # it (issue #651). Clamped as the edit form
+                            # does: a writer that does not check could have
+                            # stored something outside 0-9, or nothing.
+                            priority_key = _today_priority_key(task, t_idx)
+                            follow_stored_value(priority_key, _shown_priority(task))
+                            st.number_input(
+                                _("Priority"), min_value=0, max_value=9, step=1,
+                                key=priority_key,
                                 label_visibility="collapsed",
+                                on_change=_today_priority_cb,
+                                args=(priority_key, task['main_project_name'],
+                                      task['task_name'], task.get('id')),
                             )
-                            if new_priority != task.get('priority', 0):
-                                _save_today_priority(task, new_priority)
-                                st.rerun()
                         # Callbacks, so that a click costs one run rather
                         # than two (issue #648).
                         with col_start_btn:
@@ -3036,11 +3061,11 @@ def _today_tasks_body():
                                       args=(task['main_project_name'], task['task_name'], task.get('id')))
                 finally:
                     # .get, because this runs while an exception may already
-                    # be on its way out - usually the one st.rerun() raises,
-                    # which is expected here. A KeyError raised in a finally
-                    # replaces that exception with itself, so bookkeeping
-                    # that failed would be reported instead of what actually
-                    # happened. Keeping the value we drew with is right in
+                    # be on its way out - the one a newer click's rerun
+                    # raises, which is expected here. A KeyError raised in
+                    # a finally replaces that exception with itself, so
+                    # bookkeeping that failed would be reported instead of
+                    # what actually happened. Keeping the value we drew with is right in
                     # either case: the widget did not report a new one.
                     st.session_state.today_view_expanded_projects[main_proj_name] = (
                         st.session_state.get(expander_key, is_expanded))
@@ -4520,7 +4545,7 @@ def view_list_tasks():
             status_text = f"({_('closed')})" if t['status'] == 'closed' else ""
             display_name = f"{name} (done)" if t['status'] == 'done' else name
             recurring_info = " ↻" if t.get('recurring') else ""
-            priority_info = f" 🔺{t.get('priority', 0)}" if t.get('priority', 0) > 0 else ""
+            priority_info = _priority_mark(t)
             st.markdown(f"{display_name} {status_text}{recurring_info}{priority_info}")
     else:
         st.info(_("No tasks found for '{name}'.").format(name=selected_main))
@@ -4917,7 +4942,7 @@ def render_task_fields(kind, identity, task, projects=None):
         "recurring": bool(task.get("recurring", False)),
         "frequency": frequency,
         "userdefined_days": _whole(task.get("userdefined_days"), 1, 1, 10 ** 6),
-        "priority": _whole(task.get("priority"), 0, 0, 9),
+        "priority": _shown_priority(task),
         "note": task.get("note") or "",
     }
     opened_for = kind + "_task__for"

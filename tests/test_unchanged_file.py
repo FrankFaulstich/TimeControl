@@ -248,11 +248,27 @@ class TestAFileThatSaysTheSameIsNotTakenInAgain(_OnOneFile):
         """What a save on Windows writes: CR LF, read back as LF."""
         with open(self.path, 'rb') as handle:
             raw = handle.read()
+        # Every line end CR LF, whichever the file has now: on Windows the
+        # save wrote CR LF already, and turning its LF into CR LF once more
+        # gave CR CR LF - another text, rightly taken in again.
+        crlf = raw.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        self.assertIn(b'\r\n', crlf)
+        self.assertNotIn(b'\r\r', crlf)
         with open(self.path, 'wb') as handle:
-            handle.write(raw.replace(b'\n', b'\r\n'))
+            handle.write(crlf)
         with self.parses() as parse:
             self.tracker.reload_data()
         self.assertEqual(parse.call_count, 0)
+
+    def test_and_a_line_end_more_is_another_text(self):
+        """CR CR LF reads back as two line ends, not one: that file is taken in."""
+        with open(self.path, 'rb') as handle:
+            raw = handle.read().replace(b'\r\n', b'\n')
+        with open(self.path, 'wb') as handle:
+            handle.write(raw.replace(b'\n', b'\r\r\n'))
+        with self.parses() as parse:
+            self.tracker.reload_data()
+        self.assertEqual(parse.call_count, 1)
 
     def test_memory_that_may_differ_is_never_kept_for_it(self):
         """A block that changed memory and did not save: the file is parsed."""

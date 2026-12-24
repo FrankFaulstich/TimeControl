@@ -55,6 +55,13 @@ class TestSortTasks(unittest.TestCase):
         self.assertEqual(self._names(sort_tasks(tasks, TASK_ORDER_PRIORITY))[0],
                          "mit")
 
+    def test_a_priority_stored_as_a_string_sorts_as_its_number(self):
+        """One string among numbers made the whole list fail (issue #651)."""
+        tasks = [self._task("drei", "3"), self._task("fünf", 5),
+                 self._task("unlesbar", "viel"), self._task("zwölf", 12)]
+        self.assertEqual(self._names(sort_tasks(tasks, TASK_ORDER_PRIORITY)),
+                         ["zwölf", "fünf", "drei", "unlesbar"])
+
     def test_alphabetical_ignores_upper_and_lower_case(self):
         tasks = [self._task("banane"), self._task("Apfel"), self._task("Citrone")]
         self.assertEqual(self._names(sort_tasks(tasks, TASK_ORDER_ALPHABETICAL)),

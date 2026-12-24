@@ -46,7 +46,8 @@ from tt.filelock import LockTimeout
 
 # The callbacks that only change the screen, and what each takes as the menu.
 NAVIGATING = {'nav_cb': 0, 'nav_fresh_cb': 0, '_leave_email_cb': 0, '_cancel_task_form_cb': 1}
-CALLBACKS = set(NAVIGATING) | {'_start_work_cb', '_mark_done_cb', '_stop_work_cb', '_daily_report_cb'}
+CALLBACKS = set(NAVIGATING) | {'_start_work_cb', '_mark_done_cb', '_stop_work_cb', '_daily_report_cb',
+                               '_today_priority_cb'}
 
 # Where the Back and Cancel buttons that return to where the user came from
 # are sent, in the tests that click them: a route no fixed target names.
@@ -341,15 +342,27 @@ class TestTheTodayList(_App, unittest.TestCase):
 
     def test_the_count_sees_a_click_that_still_reruns(self):
         """
-        Guards the count the tests above rest on: the priority field is not
-        among the clicks changed, and still costs two runs.
+        Guards the count the tests above rest on: a row of Planning still
+        acts and then calls st.rerun(), and that is two runs.
         """
+        self.tracker.update_task('Alpha', 'One', due_date=date.today().isoformat())
+        self._open('task_planning')
+        button = [b for b in self.app.button if b.key and b.key.startswith('start_task_planning_')][0]
+        self.runs = 0
+        button.click().run()
+        self._no_exception()
+        self.assertEqual(self.runs, 2)
+
+    def test_the_priority_field_costs_one_run_too(self):
+        """Since issue #651 it stores by its on_change callback, and ends no run."""
         self._open()
         field = [n for n in self.app.number_input if n.key.startswith('today_priority_')][0]
         self.runs = 0
         field.set_value(3).run()
         self._no_exception()
-        self.assertEqual(self.runs, 2)
+        self.assertEqual(self.runs, 1)
+        self.assertEqual([t.get('priority', 0) for t in self._tasks('Alpha')
+                          if t['task_name'] == 'One'], [3])
 
 
 @unittest.skipIf(AppTest is None, 'streamlit is not installed')
