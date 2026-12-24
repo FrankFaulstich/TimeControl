@@ -163,8 +163,17 @@ class _Setting:
     # --- off ---------------------------------------------------------------
 
     def test_without_the_setting_every_group_starts_open(self):
+        """A short list: four tasks."""
         self._open()
         self.assertEqual(self._open_ones(), ['Garden', 'Home', 'Work'])
+
+    def test_without_the_setting_a_long_list_starts_collapsed(self):
+        """Since issue #649: more than twenty tasks, and nothing in config.json."""
+        tracker = _tracker()
+        for number in range(20):
+            tracker.add_task('Work', 'More %d' % number, due_date=date.today().isoformat(), today=True)
+        self._open()
+        self.assertEqual(self._open_ones(), [])
 
     def test_and_switched_off_whatever_the_number(self):
         self._open({'enabled': False, 'above': 0})
@@ -188,9 +197,16 @@ class _Setting:
         self._open({'enabled': True, 'above': 0})
         self.assertEqual(self._open_ones(), [])
 
-    def test_without_the_switch_it_is_off(self):
+    def test_without_the_switch_it_is_on(self):
+        """Since issue #649: a long list draws a row of widgets for every task of an open group."""
         self._open({'above': 0})
-        self.assertEqual(self._open_ones(), ['Garden', 'Home', 'Work'])
+        self.assertEqual(self._open_ones(), [])
+
+    def test_only_false_or_something_else_keeps_them_open(self):
+        for setting in ({'enabled': False, 'above': 0}, {'enabled': 'yes', 'above': 0}):
+            with self.subTest(setting=setting):
+                self._open(setting)
+                self.assertEqual(self._open_ones(), ['Garden', 'Home', 'Work'])
 
     def test_no_number_means_the_default(self):
         """Twenty, which four tasks are far from."""
@@ -399,14 +415,14 @@ class _Setting:
     # --- the setting, changed while the app runs ----------------------------
 
     def test_switched_on_while_the_app_runs_it_shows_at_once(self):
-        self._open()
+        self._open({'enabled': False})
         self.assertEqual(self._open_ones(), ['Garden', 'Home', 'Work'])
         self._configure({'enabled': True, 'above': ROWS - 1})
         self._away_and_back()
         self.assertEqual(self._open_ones(), [])
 
     def test_but_not_for_a_group_the_user_set_before(self):
-        self._open()
+        self._open({'enabled': False})
         self._click('Home', False)
         self._click('Home', True)
         self._configure({'enabled': True, 'above': ROWS - 1})
@@ -589,11 +605,21 @@ class TestTheSettingsForm(unittest.TestCase):
         with open('config.json', encoding='utf-8') as handle:
             return json.load(handle).get('collapse_groups')
 
-    def test_it_is_off_by_default(self):
+    def test_it_is_on_by_default(self):
+        """Since issue #649, and without anything written to config.json."""
         app = self._open()
-        self.assertFalse(self._switch(app).value)
+        self.assertTrue(self._switch(app).value)
         self.assertEqual(self._number(app).value, 20)
         self.assertIsNone(self._stored())
+
+    def test_switching_it_off_is_stored(self):
+        app = self._open()
+        self._switch(app).uncheck()
+        self._save(app).click()
+        app.run()
+        self.assertFalse(app.exception, [e.value for e in app.exception])
+        self.assertEqual(self._stored(), {'enabled': False, 'above': 20})
+        self.assertFalse(self._switch(app).value)
 
     def test_it_shows_what_config_json_says(self):
         app = self._open(collapse_groups={'enabled': True, 'above': 7})
@@ -601,7 +627,9 @@ class TestTheSettingsForm(unittest.TestCase):
         self.assertEqual(self._number(app).value, 7)
 
     def test_saving_stores_both(self):
-        app = self._open()
+        """From off to on: what was off by default before issue #649."""
+        app = self._open(collapse_groups={'enabled': False, 'above': 20})
+        self.assertFalse(self._switch(app).value)
         self._switch(app).check()
         self._number(app).set_value(3)
         self._save(app).click()
@@ -611,7 +639,9 @@ class TestTheSettingsForm(unittest.TestCase):
         self.assertTrue(any('Project group settings saved.' in s.value for s in app.success))
 
     def test_and_the_lists_follow_it_without_a_restart(self):
-        app = self._open()
+        """From off to on: what was off by default before issue #649."""
+        app = self._open(collapse_groups={'enabled': False, 'above': 20})
+        self.assertFalse(self._switch(app).value)
         self._switch(app).check()
         self._number(app).set_value(3)
         self._save(app).click()
@@ -628,16 +658,16 @@ class TestTheSettingsForm(unittest.TestCase):
                 self.assertTrue(self._switch(app).value)
                 self.assertEqual(self._number(app).value, above)
 
-    def test_a_switch_left_out_is_off_and_a_number_left_out_twenty(self):
+    def test_a_switch_left_out_is_on_and_a_number_left_out_twenty(self):
         app = self._open(collapse_groups={'above': 3})
-        self.assertFalse(self._switch(app).value)
+        self.assertTrue(self._switch(app).value)
         self.assertEqual(self._number(app).value, 3)
         app = self._open(collapse_groups={'enabled': True})
         self.assertTrue(self._switch(app).value)
         self.assertEqual(self._number(app).value, 20)
 
     def test_what_is_not_a_switch_or_a_number_is_off_and_the_default(self):
-        for setting in ('yes', ['enabled'], {'enabled': 'true', 'above': 3},
+        for setting in (None, 'yes', ['enabled'], {'enabled': 'true', 'above': 3},
                         {'enabled': 1, 'above': 3}):
             with self.subTest(setting=setting):
                 app = self._open(collapse_groups=setting)
