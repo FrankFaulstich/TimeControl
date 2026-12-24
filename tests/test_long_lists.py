@@ -118,8 +118,12 @@ class _Screen:
         self.app = None
 
     def _configure(self, **settings):
+        # The groups open, as these tests count the rows of open groups: left
+        # out, the setting collapses the groups of a list of more than 20
+        # tasks (issue #649).
         config = {'language': 'en', 'data_file': 'data.json',
-                  'mcp_server_enabled': False, 'update': {'github_repo': ''}}
+                  'mcp_server_enabled': False, 'update': {'github_repo': ''},
+                  'collapse_groups': {'enabled': False}}
         config.update(settings)
         with open('config.json', 'w', encoding='utf-8') as handle:
             json.dump(config, handle)

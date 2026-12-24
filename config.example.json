@@ -7,7 +7,7 @@
     "css_file": "style.css",
     "view_mode": "webview",
     "collapse_groups": {
-        "enabled": false,
+        "enabled": true,
         "above": 20
     },
     "list_rows": 50,

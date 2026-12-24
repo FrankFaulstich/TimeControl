@@ -144,6 +144,73 @@ def local_css(file_name):
         with open(file_path, 'r', encoding='utf-8') as f:
             st.markdown(f'<style>{f.read()}</style>', unsafe_allow_html=True)
 
+def _css_string(text):
+    """A CSS string literal that shows the text as it is, for `content:`."""
+    return '"' + text.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ') + '"'
+
+
+def _row_tooltip_css():
+    """
+    The tooltips of the buttons on the rows of Today's Tasks and Task
+    Planning, as CSS (issue #649).
+
+    They used to be help= on each button. Streamlit 1.55 draws a button with
+    help= twice - once inside the tooltip's target, once as a hidden copy -
+    which made it 16 elements in the page rather than 7, on every row: a
+    long list's rows came to some 90 elements each, 55 without. The text is
+    the same on every row of a kind, so one rule here serves them all and
+    adds nothing to the page. The bubble looks like the one of the priority
+    field below, but comes up after a moment, as Streamlit's own tooltips
+    do, so that moving the mouse along a row does not flash one bubble
+    after another.
+
+    On the button's own container, not the button: a disabled button still
+    says what it would do.
+    """
+    tooltips = (
+        ('start_today_task', _("Start work on task")),
+        ('edit_today_task', _("Edit Task")),
+        ('done_today_task', _("Done")),
+        ('start_task_planning', _("Start work on task")),
+        ('edit_task_planning', _("Edit Task")),
+        ('today_task_planning', _("Today")),
+        ('done_task_planning', _("Done")),
+    )
+    hosts = ",\n".join(f'[class*="st-key-{prefix}"]' for prefix, _text in tooltips)
+    bubbles = ",\n".join(f'[class*="st-key-{prefix}"]:hover::after' for prefix, _text in tooltips)
+    texts = "\n".join(f'[class*="st-key-{prefix}"]:hover::after {{ content: {_css_string(text)}; }}'
+                      for prefix, text in tooltips)
+    return f"""
+        {hosts} {{
+            position: relative !important;
+        }}
+        {bubbles} {{
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            margin-bottom: 4px;
+            background: rgba(0, 0, 0, 0.75);
+            color: #fff;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: "Source Sans", sans-serif;
+            font-size: 0.75rem;
+            font-weight: 400;
+            line-height: 1.4;
+            white-space: nowrap;
+            z-index: 1000;
+            pointer-events: none;
+            animation: tc-row-tooltip 0.1s ease-in 0.4s both;
+        }}
+        @keyframes tc-row-tooltip {{
+            from {{ opacity: 0; }}
+            to {{ opacity: 1; }}
+        }}
+        {texts}
+    """
+
+
 def render_icon_button_css():
     """
     Keeps icon-only action buttons visually consistent across all Streamlit views.
@@ -240,29 +307,6 @@ def render_icon_button_css():
             margin-top: 1rem !important;
         }}
 
-        [data-testid="column"]:has([class*="st-key-toolbar_"]),
-        [data-testid="column"]:has([class*="st-key-main_done_button"]),
-        [data-testid="column"]:has([class*="st-key-main_edit_button"]),
-        [data-testid="column"]:has([class*="st-key-start_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-edit_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-today_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-done_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-start_today_task"]),
-        [data-testid="column"]:has([class*="st-key-edit_today_task"]),
-        [data-testid="column"]:has([class*="st-key-done_today_task"]),
-        [data-testid="column"]:has([class*="st-key-del_email_"]),
-        [data-testid="column"]:has([class*="st-key-clear_email_due_date_"]),
-        [data-testid="column"]:has([class*="st-key-edit_clear_due_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-edit_clear_start_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-new_clear_due_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-new_clear_start_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-close_inactive_"]) {{
-            flex: 0 0 44px !important;
-            width: 44px !important;
-            min-width: 44px !important;
-            max-width: 44px !important;
-        }}
-
         [class*="st-key-toolbar_"],
         [class*="st-key-main_done_button"],
         [class*="st-key-main_edit_button"],
@@ -352,7 +396,7 @@ def render_icon_button_css():
             position: relative !important;
         }}
         [class*="st-key-today_priority_"] [data-testid="stNumberInput"]:hover::after {{
-            content: "{_("Priority")}";
+            content: {_css_string(_("Priority") + " – " + _("0 (lowest) to 9 (highest)"))};
             position: absolute;
             bottom: 100%;
             left: 50%;
@@ -379,6 +423,8 @@ def render_icon_button_css():
         [class*="st-key-today_view_work_divider"] hr {{
             margin: -8px 0 9px 0 !important;
         }}
+
+        {_row_tooltip_css()}
         </style>
     """, unsafe_allow_html=True)
 
@@ -1554,18 +1600,18 @@ def _task_planning_body():
                             marker = task_marker(is_active, is_done)
                             st.markdown(f"{marker}**{task['main_project_name']}**: {display_name}{today_info}{recurring_info}{priority_info}")
                         with col_start_btn:
-                            if st.button("▶", key=f"start_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Start work on task"), disabled=is_active or task.get('status') == 'done'):
+                            if st.button("▶", key=f"start_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=is_active or task.get('status') == 'done'):
                                 st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
                                 st.rerun()
                         with col_edit_btn:
-                            if st.button("✎", key=f"edit_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Edit Task")):
+                            if st.button("✎", key=f"edit_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}"):
                                 st.session_state.context['selected_main'] = task['main_project_name']
                                 st.session_state.context['selected_task'] = task['task_name']
                                 st.session_state.context['selected_task_id'] = task.get('id')
                                 st.session_state.context['return_to'] = 'task_planning'
                                 navigate_to('edit_task_form')
                         with col_today_btn:
-                            if st.button("★", key=f"today_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Today"), disabled=task.get('today', False)):
+                            if st.button("★", key=f"today_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=task.get('today', False)):
                                 # The same call as the grouped list's star
                                 # below, so that both follow one rule. This
                                 # list holds no overdue task - its tasks are
@@ -1575,7 +1621,7 @@ def _task_planning_body():
                                     task['main_project_name'], task['task_name'], task_id=task.get('id'))
                                 st.rerun()
                         with col_done_btn:
-                            if st.button("✓", key=f"done_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Done"), disabled=is_done):
+                            if st.button("✓", key=f"done_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=is_done):
                                 st.session_state.tracker.update_task(
                                     task['main_project_name'],
                                     task['task_name'],
@@ -1675,18 +1721,18 @@ def _task_planning_body():
                                 marker = task_marker(is_active, is_done)
                                 st.markdown(f"{marker}{display_name}{due_info}{today_info}{recurring_info}{priority_info}")
                             with col_start_btn:
-                                if st.button("▶", key=f"start_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Start work on task"), disabled=is_active or status == 'done'):
+                                if st.button("▶", key=f"start_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=is_active or status == 'done'):
                                     st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
                                     st.rerun()
                             with col_edit_btn:
-                                if st.button("✎", key=f"edit_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Edit Task")):
+                                if st.button("✎", key=f"edit_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}"):
                                     st.session_state.context['selected_main'] = task['main_project_name']
                                     st.session_state.context['selected_task'] = task['task_name']
                                     st.session_state.context['selected_task_id'] = task.get('id')
                                     st.session_state.context['return_to'] = 'task_planning'
                                     navigate_to('edit_task_form')
                             with col_today_btn:
-                                if st.button("★", key=f"today_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Today"), disabled=task.get('today', False)):
+                                if st.button("★", key=f"today_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=task.get('today', False)):
                                     # An overdue open task - the Overdue
                                     # filter lists them, and so does All - is
                                     # made due today as well, or the sweep
@@ -1698,7 +1744,7 @@ def _task_planning_body():
                                         task['main_project_name'], task['task_name'], task_id=task.get('id'))
                                     st.rerun()
                             with col_done_btn:
-                                if st.button("✓", key=f"done_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Done"), disabled=is_done):
+                                if st.button("✓", key=f"done_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=is_done):
                                     st.session_state.tracker.update_task(
                                         task['main_project_name'],
                                         task['task_name'],
@@ -2413,21 +2459,32 @@ def collapse_groups_setting(config):
     Whether the project groups of a long list start collapsed, and above how
     many tasks a list is long, as config.json has them (issue #645).
 
-    Off unless config.json says true in so many words. A number that is not
-    a whole number from 0 to COLLAPSE_GROUPS_ABOVE_MAX is taken as
-    COLLAPSE_GROUPS_ABOVE - the settings' number field could not show it.
+    On when config.json leaves the setting out, or its switch (issue #649):
+    a long list draws a row of widgets for every task in an open group, and
+    at the large test size the today list took 0.8 s for each click with
+    all groups open, 0.3 s with them closed. Anything given for the switch
+    other than true is off - a configuration that says false keeps the
+    groups open, and so does one that says something else. So does a
+    setting that is not a dictionary, null included: only a setting left
+    out is taken as on.
+
+    A number that is not a whole number from 0 to COLLAPSE_GROUPS_ABOVE_MAX
+    is taken as COLLAPSE_GROUPS_ABOVE - the settings' number field could not
+    show it.
 
     :param config: The configuration dictionary.
     :return: (enabled, above).
     """
-    setting = config.get('collapse_groups')
+    if 'collapse_groups' not in config:
+        return True, COLLAPSE_GROUPS_ABOVE
+    setting = config['collapse_groups']
     if not isinstance(setting, dict):
         return False, COLLAPSE_GROUPS_ABOVE
     above = setting.get('above', COLLAPSE_GROUPS_ABOVE)
     if (isinstance(above, bool) or not isinstance(above, int)
             or not 0 <= above <= COLLAPSE_GROUPS_ABOVE_MAX):
         above = COLLAPSE_GROUPS_ABOVE
-    return setting.get('enabled') is True, above
+    return setting.get('enabled', True) is True, above
 
 
 def _default_group_states(groups, current_work):
@@ -2954,7 +3011,7 @@ def _today_tasks_body():
                                 _("Priority"), min_value=0, max_value=9,
                                 value=task.get('priority', 0), step=1,
                                 key=_today_priority_key(task, t_idx),
-                                label_visibility="collapsed", help=_("0 (lowest) to 9 (highest)"),
+                                label_visibility="collapsed",
                             )
                             if new_priority != task.get('priority', 0):
                                 _save_today_priority(task, new_priority)
@@ -2963,18 +3020,18 @@ def _today_tasks_body():
                         # than two (issue #648).
                         with col_start_btn:
                             st.button("▶", key=f"start_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
-                                      help=_("Start work on task"), disabled=is_active or status == 'done',
+                                      disabled=is_active or status == 'done',
                                       on_click=_start_work_cb, args=(task['main_project_name'], task.get('id')))
                         with col_edit_btn:
                             st.button("✎", key=f"edit_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
-                                      help=_("Edit Task"), on_click=nav_cb, args=('edit_task_form',),
+                                      on_click=nav_cb, args=('edit_task_form',),
                                       kwargs={'selected_main': task['main_project_name'],
                                               'selected_task': task['task_name'],
                                               'selected_task_id': task.get('id'),
                                               'return_to': 'today_view'})
                         with col_done_btn:
                             st.button("✓", key=f"done_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
-                                      help=_("Done"), disabled=is_done, on_click=_mark_done_cb,
+                                      disabled=is_done, on_click=_mark_done_cb,
                                       args=(task['main_project_name'], task['task_name'], task.get('id')))
                 finally:
                     # .get, because this runs while an exception may already

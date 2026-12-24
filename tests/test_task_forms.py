@@ -355,7 +355,6 @@ class TestTheFieldsThemselves(TaskFormTestCase):
                 key = '%s_clear_%s_btn' % (kind, which)
                 with self.subTest(key=key):
                     self.assertIn('[class*="st-key-%s"] button' % key, source)
-                    self.assertIn(':has([class*="st-key-%s"])' % key, source)
 
     def test_the_frequencies_offered(self):
         self.open_add()
