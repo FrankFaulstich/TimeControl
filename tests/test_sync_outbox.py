@@ -6,6 +6,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.append(REPO)
@@ -222,6 +223,377 @@ class TestOutbox(unittest.TestCase):
         self.box.append('task.set', uid='a' * 16)
         self.assertEqual(self.box.extend([{'op': 'task.set', 'uid': 'a' * 16}] * 2), [2, 3])
         self.assertEqual(self.box.append('task.set', uid='a' * 16), 4)
+
+
+class TestALongQueueIsNotReadInFull(unittest.TestCase):
+    """
+    Issue #647. After a long time offline, or once a whole document has been
+    offered to an empty server, the queue holds hundreds of thousands of
+    operations. Parsing every one of them on every access cost more than a
+    second each time - for each redraw showing the sync status, each change,
+    each batch sent. Counting works on the raw lines, appending reads the
+    end of the file, dropping parses only as far as what it drops, and the
+    worker reads only the front.
+
+    The front is enough because every writer keeps file order equal to lc
+    order. That is checked here too, and so is what happens when a file is
+    not in order anyway.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.box = Outbox(path=os.path.join(self.tmp, 'q.jsonl'),
+                          lock_path=os.path.join(self.tmp, 'q.lock'),
+                          highwater_path=os.path.join(self.tmp, 'q.hw'))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def fill(self, n):
+        return self.box.extend(
+            [{'op': 'task.set', 'uid': 'a' * 16, 'f': {'priority': i % 4}}
+             for i in range(n)], allow_overflow=True)
+
+    def parsing(self):
+        """Counts the lines of the queue that get parsed."""
+        return unittest.mock.patch('tt.sync_outbox.json.loads',
+                                   side_effect=json.loads)
+
+    def numbers_in_file_order(self):
+        with open(self.box.path, 'r', encoding='utf-8') as f:
+            return [json.loads(line)['lc'] for line in f if line.strip()]
+
+    # -- not parsing ---------------------------------------------------------
+
+    def test_counting_parses_nothing(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            self.assertEqual(self.box.count(), 1000)
+        parsed.assert_not_called()
+
+    def test_appending_reads_the_end_of_the_queue_not_all_of_it(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            self.assertEqual(self.box.append('task.set', uid='b' * 16), 1001)
+        self.assertLessEqual(parsed.call_count, 2)
+
+    def test_a_bulk_append_reads_the_end_of_the_queue_not_all_of_it(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            self.assertEqual(self.fill(3), [1001, 1002, 1003])
+        self.assertLessEqual(parsed.call_count, 2)
+
+    def test_dropping_parses_only_as_far_as_what_it_drops(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            self.assertEqual(self.box.drop(range(1, 501)), 500)
+        self.assertEqual(parsed.call_count, 500)
+        self.assertEqual([e['lc'] for e in self.box.pending()],
+                         list(range(501, 1001)))
+
+    def test_dropping_a_few_from_the_front_parses_a_few(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            self.box.drop(range(1, 11))
+        self.assertEqual(parsed.call_count, 10)
+        self.assertEqual(self.box.count(), 990)
+
+    def test_the_worker_reads_only_the_front(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            front = self.box.head(500)
+        self.assertEqual([e['lc'] for e in front], list(range(1, 501)))
+        self.assertEqual(parsed.call_count, 500)
+
+    def test_asking_whether_anything_waits_reads_one_line(self):
+        self.fill(1000)
+        with self.parsing() as parsed:
+            self.assertTrue(self.box.has_pending())
+        self.assertEqual(parsed.call_count, 1)
+
+    # -- the front of the queue ----------------------------------------------
+
+    def test_the_front_of_a_short_queue_is_all_of_it(self):
+        self.fill(3)
+        self.assertEqual([e['lc'] for e in self.box.head(500)], [1, 2, 3])
+
+    def test_nothing_is_asked_for_nothing_is_read(self):
+        self.fill(3)
+        self.assertEqual(self.box.head(0), [])
+
+    def test_an_empty_queue_has_no_front(self):
+        self.assertEqual(self.box.head(500), [])
+        self.assertFalse(self.box.has_pending())
+
+    def test_a_queue_of_damaged_lines_has_nothing_waiting(self):
+        """
+        count() goes by lines and would say one; what decides whether a
+        snapshot may be offered must not be fooled by a line nobody can send.
+        """
+        with open(self.box.path, 'w', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 1, "f": {"p"\n')
+        self.assertFalse(self.box.has_pending())
+        self.assertEqual(self.box.head(500), [])
+
+    def test_damaged_lines_at_the_front_are_skipped(self):
+        with open(self.box.path, 'w', encoding='utf-8') as f:
+            f.write('not json\n')
+        self.fill(3)
+        self.assertEqual([e['lc'] for e in self.box.head(2)], [1, 2])
+
+    def test_a_front_out_of_order_is_sorted_rather_than_sent_so(self):
+        """
+        Every writer here keeps file order equal to lc order. Should a file
+        not be - edited by hand, or written by something else - the batch is
+        still sent in order, because the server would drop a lower number
+        sent after a higher one as a repeat.
+        """
+        self.fill(4)
+        with open(self.box.path, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+        with open(self.box.path, 'w', encoding='utf-8') as f:
+            f.writelines(reversed(lines))
+        self.assertEqual([e['lc'] for e in self.box.head(2)], [1, 2])
+
+    # -- file order is lc order ----------------------------------------------
+
+    def test_every_writer_keeps_file_order_equal_to_lc_order(self):
+        self.fill(5)
+        self.box.append('task.set', uid='b' * 16)
+        self.box.drop([2, 4])
+        self.fill(3)
+        self.box.drop([1])
+        self.box.append('task.set', uid='c' * 16)
+
+        in_file = self.numbers_in_file_order()
+        self.assertEqual(in_file, sorted(in_file))
+        self.assertEqual(in_file, [3, 5, 6, 7, 8, 9, 10])
+        self.assertEqual([e['lc'] for e in self.box.pending()], in_file)
+
+    def test_what_stays_is_copied_exactly_as_it_was_written(self):
+        """Nothing is parsed and written out again, so nothing can change on the way."""
+        self.box.append('task.set', uid='a' * 16, f={'task_name': 'Grüße, "zitiert"\\'})
+        self.box.append('task.set', uid='b' * 16, f={'note': 'Zeile\nzwei'})
+        self.box.append('task.set', uid='c' * 16, f={'task_name': '✓ fertig'})
+        with open(self.box.path, 'rb') as f:
+            before = f.read().splitlines(keepends=True)
+
+        self.box.drop([2])
+        with open(self.box.path, 'rb') as f:
+            after = f.read().splitlines(keepends=True)
+        self.assertEqual(after, [before[0], before[2]])
+
+    def test_a_line_that_is_not_an_operation_still_goes_when_dropping(self):
+        """
+        Among the lines read before every acknowledged one has been found.
+        After that the rest of the file is copied in one piece, and a line
+        there goes on a later drop that reads that far.
+        """
+        self.fill(2)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('[1, 2, 3]\n')
+        self.fill(2)
+        self.box.drop([3])
+        self.assertEqual(self.numbers_in_file_order(), [1, 2, 4])
+
+    def test_a_line_written_another_way_is_still_understood(self):
+        """
+        Nothing here depends on how a line is laid out: one with its keys in
+        another order counts, sorts and drops like any other.
+        """
+        self.fill(2)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"lc": 3, "uid": "aaaaaaaaaaaaaaaa", "op": "task.set"}\n')
+        self.assertEqual([e['lc'] for e in self.box.head(5)], [1, 2, 3])
+        self.box.drop([3])
+        self.assertEqual([e['lc'] for e in self.box.pending()], [1, 2])
+
+    def test_a_line_without_fields_can_be_dropped(self):
+        self.box.append('task.set')
+        self.assertEqual(self.box.drop([1]), 1)
+        self.assertEqual(self.box.pending(), [])
+
+    def test_drop_says_how_many_it_actually_took_out(self):
+        """The worker goes on without a pause only after real progress."""
+        self.fill(3)
+        self.assertEqual(self.box.drop([2, 7, 8]), 1)
+        self.assertEqual(self.box.drop([7, 8]), 0)
+        self.assertEqual([e['lc'] for e in self.box.pending()], [1, 3])
+
+    def test_a_queue_out_of_order_still_loses_what_was_acknowledged(self):
+        """
+        Reading stops once every acknowledged operation has been found, not
+        once the numbers go past them - so a file out of order, which head()
+        sorts and sends from, is dropped from correctly too. Stopping at the
+        first higher number would copy the acknowledged lines straight back,
+        and the worker would send the same batch again and again.
+        """
+        self.fill(1200)
+        with open(self.box.path, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+        with open(self.box.path, 'w', encoding='utf-8') as f:
+            f.writelines(reversed(lines))
+        sent = [e['lc'] for e in self.box.head(500)]
+        self.assertEqual(sent, list(range(1, 501)))
+        self.assertEqual(self.box.drop(sent), 500)
+        self.assertEqual([e['lc'] for e in self.box.head(500)], list(range(501, 1001)))
+        self.assertEqual(self.box.count(), 700)
+
+    def test_a_line_cut_short_goes_once_a_drop_reaches_it(self):
+        """
+        A write cut short just before its last brace still looks much like
+        an operation. It can never be sent, so it is never acknowledged - and
+        it has to go anyway, or the queue would report one waiting change for
+        ever.
+        """
+        self.box.append('task.set', uid='a' * 16, f={'p': 1})
+        with open(self.box.highwater_path, 'w', encoding='utf-8') as f:
+            f.write('2')
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 2, "f": {"p": 1}')     # no final brace
+        self.box.append('task.set', uid='a' * 16, f={'p': 3})
+        self.assertEqual([e['lc'] for e in self.box.head(5)], [1, 3])
+
+        self.box.drop([1, 3])
+        self.assertEqual(self.box.count(), 0)
+        self.assertFalse(self.box.has_pending())
+
+    def test_a_damaged_last_line_with_nothing_else_left_goes_too(self):
+        """
+        The likeliest shape after a crash: the newest write cut short. Every
+        drop stops reading before it, so drop_damaged() is what takes it out
+        - and only because there is no operation left beside it.
+        """
+        self.fill(3)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 4, "f": {"p"')
+        self.box.drop([1, 2, 3])
+        self.assertEqual(self.box.count(), 1)
+        self.assertEqual(self.box.drop_damaged(), 1)
+        self.assertEqual(self.box.count(), 0)
+
+    def test_nothing_is_removed_while_an_operation_is_left(self):
+        self.fill(1)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('kaputt\n')
+        self.assertEqual(self.box.drop_damaged(), 0)
+        self.assertEqual([e['lc'] for e in self.box.pending()], [1])
+        self.assertEqual(self.box.count(), 2)
+
+    def test_a_write_cut_inside_a_character_does_not_stop_everything(self):
+        """
+        Cut in the middle of a multi-byte character, the line is not even
+        UTF-8. It used to make every read of the queue raise - and with it
+        every cycle, silently, for good.
+        """
+        self.fill(1)
+        with open(self.box.highwater_path, 'w', encoding='utf-8') as f:
+            f.write('2')                        # raised before the write, as append() does
+        with open(self.box.path, 'ab') as f:
+            f.write('{"op": "task.set", "lc": 2, "f": {"task_name": "M'.encode('utf-8')
+                    + b'\xc3')
+        self.fill(1)
+        self.assertEqual([e['lc'] for e in self.box.head(5)], [1, 3])
+        self.assertEqual([e['lc'] for e in self.box.pending()], [1, 3])
+        self.box.drop([1, 3])
+        self.assertEqual(self.box.count(), 0)
+
+    def test_a_number_too_large_for_anything_is_not_an_operation(self):
+        self.fill(1)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 1e400}\n')
+        self.assertEqual([e['lc'] for e in self.box.pending()], [1])
+        self.assertEqual([e['lc'] for e in self.box.head(5)], [1])
+
+    def test_two_lines_joined_by_an_older_version_go_too(self):
+        """
+        Before the newline guard, the next write could land on the end of a
+        cut-short line. The joined line ends in a brace and begins like an
+        operation, and it is still not one.
+        """
+        self.fill(1)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 2, "f": {"note": "ha'
+                    '{"op": "task.set", "lc": 3, "uid": "aaaaaaaaaaaaaaaa"}\n')
+        with open(self.box.highwater_path, 'w', encoding='utf-8') as f:
+            f.write('3')
+        self.fill(1)
+        self.box.drop([1, 4])
+        self.assertEqual(self.box.count(), 0)
+
+    def test_the_count_follows_every_change(self):
+        """It is remembered between calls, so this is what forgets it."""
+        self.fill(3)
+        self.assertEqual(self.box.count(), 3)
+        self.box.append('task.set', uid='b' * 16)
+        self.assertEqual(self.box.count(), 4)
+        self.box.drop([1, 2])
+        self.assertEqual(self.box.count(), 2)
+        self.box.drop([3, 4])
+        self.assertEqual(self.box.count(), 0)
+
+    # -- the numbering -------------------------------------------------------
+
+    def test_numbering_comes_from_the_mark_not_from_reading_the_queue(self):
+        self.fill(3)
+        with unittest.mock.patch.object(Outbox, 'pending', side_effect=AssertionError), \
+                unittest.mock.patch.object(Outbox, '_highest_anywhere',
+                                           side_effect=AssertionError):
+            self.assertEqual(self.box.append('task.set', uid='b' * 16), 4)
+            self.assertEqual(self.fill(2), [5, 6])
+
+    def test_a_mark_behind_the_queue_is_overtaken_by_its_last_line(self):
+        """
+        The mark is raised before each line is written, so it is never behind
+        - unless the file was put back from somewhere. A number handed out
+        twice would be dropped by the server as a repeat, so the last line is
+        checked anyway.
+        """
+        self.fill(5)
+        with open(self.box.highwater_path, 'w', encoding='utf-8') as f:
+            f.write('2')
+        self.assertEqual(self.box.append('task.set', uid='b' * 16), 6)
+
+    def test_without_a_mark_the_whole_queue_is_read(self):
+        self.fill(5)
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set"}\n')        # the last line has no number
+        os.remove(self.box.highwater_path)
+        self.assertEqual(self.box.append('task.set', uid='b' * 16), 6)
+
+    def test_an_unreadable_mark_is_the_same_as_none(self):
+        self.fill(5)
+        with open(self.box.highwater_path, 'w', encoding='utf-8') as f:
+            f.write('kaputt')
+        self.assertEqual(self.box.append('task.set', uid='b' * 16), 6)
+
+    def test_a_last_line_longer_than_the_end_that_is_read(self):
+        """
+        The end of the file is read in one piece, and one note can be longer.
+        The mark is left behind the queue here, so that only reading further
+        back can find the number the next operation has to beat.
+        """
+        self.box.append('task.set', uid='a' * 16)
+        self.box.append('task.set', uid='a' * 16, f={'note': 'x' * 200000})
+        with open(self.box.highwater_path, 'w', encoding='utf-8') as f:
+            f.write('1')
+        self.assertEqual(self.box.append('task.set', uid='b' * 16), 3)
+
+    def test_a_line_cut_short_does_not_take_the_next_one_with_it(self):
+        """
+        A machine switched off in the middle of a write leaves a line without
+        its end. The next one used to be written straight after it, joining
+        the two into one line that would not parse - and losing both.
+        """
+        self.box.append('task.set', uid='a' * 16, f={'p': 1})
+        with open(self.box.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 2, "f": {"p"')    # no newline
+        self.box.append('task.set', uid='a' * 16, f={'p': 3})
+        self.fill(1)
+
+        self.assertEqual([e.get('f', {}).get('p') for e in self.box.pending()],
+                         [1, 3, None])
+        self.assertEqual(len(self.box.pending()), 3)
 
 
 class TestTheQueueMakesItsOwnDirectory(unittest.TestCase):

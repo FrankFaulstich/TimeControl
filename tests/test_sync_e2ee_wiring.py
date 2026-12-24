@@ -243,6 +243,63 @@ class TestOnSealsWhatLeaves(WiringTestCase):
         self.assertEqual(mine[0]['f']['task_name'], 'Eigenes')
 
 
+class TestALongQueueIsSealedOneBatchAtATime(WiringTestCase):
+    """
+    Issue #647. The worker used to wire up and seal the whole queue on every
+    cycle, and then send the first batch of it - after a re-offer of a large
+    document, hundreds of thousands of seals per cycle for five hundred
+    operations sent. It now seals only the front. The order stays as it was:
+    sealed first, then measured, because what has to fit the server's body
+    limit is the sealed form.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.key = self.hold_key()
+        self.use(config(switched_on()))
+
+    def queue_many(self, n, note=''):
+        self.outbox.extend(
+            [{'op': 'task.set', 'uid': T1, 'f': {'note': note, 'priority': i % 4}}
+             for i in range(n)], allow_overflow=True)
+
+    def test_only_what_one_exchange_can_carry_is_sealed(self):
+        self.queue_many(1200)
+        real = sync_crypto.seal
+        with unittest.mock.patch.object(sync_crypto, 'seal', side_effect=real) as sealed:
+            self.assertTrue(sync_engine.run_cycle(self.outbox).get('ok'))
+        self.assertEqual(sealed.call_count, sync_client.MAX_OPS_PER_CALL)
+        sent = self.server.pushed[0]
+        self.assertEqual([op['lc'] for op in sent], list(range(1, 501)))
+        self.assertTrue(all(op['op'] == sync_crypto.SEALED_OP for op in sent))
+
+    def test_a_batch_cut_by_size_is_measured_sealed_and_continues_where_it_stopped(self):
+        """
+        Large operations: the sealed form decides how many fit, and the next
+        cycle picks up at the very next number - nothing skipped, nothing sent
+        twice.
+        """
+        seen = []
+        real = sync_client.fit_batch
+        sync_client.fit_batch = lambda ops, **kw: (seen.append(ops) or real(ops, **kw))
+        self.addCleanup(setattr, sync_client, 'fit_batch', real)
+
+        self.queue_many(600, note='x' * 3000)
+        while True:
+            outcome = sync_engine.run_cycle(self.outbox)
+            self.assertTrue(outcome.get('ok'), outcome)
+            if not outcome.get('more'):
+                break
+            self.assertLess(len(self.server.pushed), 20, "the queue never emptied")
+
+        self.assertTrue(all(op['op'] == sync_crypto.SEALED_OP
+                            for batch in seen for op in batch))
+        self.assertLess(len(self.server.pushed[0]), 500, "nothing was cut by size")
+        sent = [op['lc'] for batch in self.server.pushed for op in batch]
+        self.assertEqual(sent, list(range(1, 601)))
+        self.assertEqual(self.outbox.pending(), [])
+
+
 class TestOnOpensWhatArrives(WiringTestCase):
 
     def setUp(self):

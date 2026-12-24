@@ -2373,5 +2373,176 @@ class TestStoppingLeavesNothingBehindForTheNextWorker(EngineTestCase):
         self.assertEqual(state['next_attempt'], 0)
 
 
+class TestABacklogDrainsQuickly(EngineTestCase):
+    """
+    Issue #647. A queue of thousands - a whole document offered to an empty
+    server - goes out one batch per exchange. Each cycle used to read, parse
+    and wire up the whole queue to send the first five hundred, and the worker
+    then paused two seconds before the next batch even when the server had
+    said there was more: a re-offer of 13,800 operations took 80 seconds.
+    """
+
+    def queue_many(self, n):
+        return self.outbox.extend(
+            [{'op': 'task.set', 'uid': 'a' * 16, 'f': {'priority': i % 4}}
+             for i in range(n)], allow_overflow=True)
+
+    def test_a_cycle_reads_only_the_batch_it_sends(self):
+        self.queue_many(1200)
+        with unittest.mock.patch.object(Outbox, 'pending',
+                                        side_effect=AssertionError('read in full')):
+            outcome = sync_engine.run_cycle(self.outbox)
+        self.assertTrue(outcome.get('ok'), outcome)
+        self.assertEqual([e['lc'] for e in self.server.log], list(range(1, 501)))
+        self.assertTrue(outcome['more'])
+        self.assertEqual(self.outbox.count(), 700)
+
+    def test_the_backlog_goes_out_in_order_without_a_gap_or_a_repeat(self):
+        self.queue_many(1200)
+        rounds = 0
+        while True:
+            rounds += 1
+            outcome = sync_engine.run_cycle(self.outbox)
+            self.assertTrue(outcome.get('ok'), outcome)
+            if not outcome.get('more'):
+                break
+            self.assertLess(rounds, 10, "the backlog never cleared")
+        self.assertEqual(rounds, 3)
+        self.assertEqual([e['lc'] for e in self.server.log], list(range(1, 1201)))
+        self.assertEqual(self.outbox.pending(), [])
+
+    def test_a_queue_out_of_order_drains_too(self):
+        """
+        Every writer keeps the file in lc order, but head() copes with one
+        that is not - and so must everything after it, or the same batch
+        goes out again on every cycle, now without a pause between them.
+        """
+        self.queue_many(1200)
+        with open(self.outbox.path, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+        with open(self.outbox.path, 'w', encoding='utf-8') as f:
+            f.writelines(reversed(lines))
+        for _ in range(5):
+            outcome = sync_engine.run_cycle(self.outbox)
+            self.assertTrue(outcome.get('ok'), outcome)
+            if not outcome.get('more'):
+                break
+        self.assertFalse(outcome.get('more'), "the same batch kept going out")
+        self.assertEqual([e['lc'] for e in self.server.log], list(range(1, 1201)))
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_settled_numbers_are_only_those_still_queued(self):
+        """
+        Applying drops this machine's own work once it has come back placed.
+        The worker has usually dropped it already, and numbers no longer in
+        the queue would only make drop() read all of it looking for them.
+        """
+        queued = [{'op': 'task.set', 'lc': 2}, {'op': 'task.set', 'lc': 3}]
+        incoming = [{'op': 'task.set', 'lc': lc, 'dev': 'mine', 's': lc}
+                    for lc in (1, 2)]
+        with unittest.mock.patch.object(sync_client, 'device_identity',
+                                        return_value={'device_uid': 'mine'}):
+            local, settled = sync_engine._split_placed(queued, incoming)
+        self.assertEqual([op['lc'] for op in local], [3])
+        self.assertEqual(settled, [2])
+
+    def test_a_damaged_line_left_alone_is_cleared_by_the_next_cycle(self):
+        """Otherwise the status would report one change waiting for ever."""
+        self.queue_many(2)
+        with open(self.outbox.path, 'a', encoding='utf-8') as f:
+            f.write('{"op": "task.set", "lc": 3, "f": {"p"')
+        self.assertTrue(sync_engine.run_cycle(self.outbox).get('ok'))
+        self.assertEqual(self.outbox.count(), 1)
+        self.assertTrue(sync_engine.run_cycle(self.outbox).get('ok'))
+        self.assertEqual(self.outbox.count(), 0)
+        self.assertEqual(sync_engine.status_summary()['pending'], 0)
+
+    def test_more_is_what_is_left_not_what_was_read(self):
+        self.queue_many(500)
+        self.assertFalse(sync_engine.run_cycle(self.outbox)['more'])
+        self.queue_many(501)
+        self.assertTrue(sync_engine.run_cycle(self.outbox)['more'])
+        self.assertFalse(sync_engine.run_cycle(self.outbox)['more'])
+
+    def test_a_cycle_says_whether_it_got_anywhere(self):
+        self.queue_many(3)
+        self.assertTrue(sync_engine.run_cycle(self.outbox)['progressed'])
+
+    def test_a_server_that_confirms_nothing_is_not_progress(self):
+        self.queue_many(3)
+        self.server.max_lc = 10 ** 6          # everything reads as a repeat ...
+        real = self.server.push
+
+        def forgetful(base_seq, ops):
+            reply = real(base_seq, ops)
+            # ... and the one it does call a repeat is not even queued here:
+            # acknowledged, but nothing taken off the queue.
+            reply['dups'] = [999999]
+            return reply
+        sync_client.push = forgetful
+        outcome = sync_engine.run_cycle(self.outbox)
+        self.assertTrue(outcome.get('ok'), outcome)
+        self.assertFalse(outcome['progressed'])
+        self.assertEqual(self.outbox.count(), 3)
+
+
+class _Stopping:
+    """A stop signal that ends the loop at the first pause, and counts them."""
+
+    def __init__(self):
+        self.pauses = 0
+        self.stopped = False
+
+    def is_set(self):
+        return self.stopped
+
+    def wait(self, seconds):
+        self.pauses += 1
+        self.stopped = True
+
+
+class TestTheWorkerDoesNotPauseDuringABacklog(EngineTestCase):
+    """
+    After a cycle that reported more, the worker goes straight on - without
+    the interval, and since issue #647 without the two-second tick as well.
+    """
+
+    def run_loop(self, *outcomes):
+        sync_engine._wake.set()
+        stopping = _Stopping()
+        with unittest.mock.patch.object(sync_engine, 'run_cycle',
+                                        side_effect=list(outcomes)) as cycles:
+            sync_engine._loop(stopping)
+        return cycles.call_count, stopping.pauses
+
+    def test_batch_follows_batch_without_a_pause(self):
+        more = {'ok': True, 'more': True, 'progressed': True}
+        calls, pauses = self.run_loop(more, more, more, {'ok': True, 'more': False})
+        self.assertEqual((calls, pauses), (4, 1))
+
+    def test_a_cycle_that_got_nowhere_still_pauses(self):
+        """Otherwise a server that says yes and confirms nothing is asked for ever."""
+        calls, pauses = self.run_loop({'ok': True, 'more': True, 'progressed': False})
+        self.assertEqual((calls, pauses), (1, 1))
+        self.assertTrue(sync_engine._wake.is_set(), "the next tick would wait for the interval")
+
+    def test_a_failed_cycle_still_pauses(self):
+        calls, pauses = self.run_loop({'ok': False, 'error': 'busy', 'more': True,
+                                       'progressed': True})
+        self.assertEqual((calls, pauses), (1, 1))
+
+    def test_a_stop_during_a_backlog_is_obeyed_at_once(self):
+        stopping = _Stopping()
+
+        def stop_after(*args, **kwargs):
+            stopping.stopped = True
+            return {'ok': True, 'more': True, 'progressed': True}
+        sync_engine._wake.set()
+        with unittest.mock.patch.object(sync_engine, 'run_cycle',
+                                        side_effect=stop_after) as cycles:
+            sync_engine._loop(stopping)
+        self.assertEqual(cycles.call_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main()

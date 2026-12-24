@@ -915,6 +915,96 @@ class TestReconcile(unittest.TestCase):
         self.assertEqual(find_task(here, T1)["due_date"], "2026-09-01")
 
 
+class TestReconcileBuildsItsLookupsOnce(unittest.TestCase):
+    """
+    Issue #647. reconcile() applies twice to the same document - what came
+    in, then this machine's unsent work on top - and used to build its uid
+    lookups afresh for the second pass: a tenth of a second on a large
+    document, on the thread that draws the interface. The second pass now
+    uses the lookups the first one kept current. That has to give exactly
+    what building them again would have.
+    """
+
+    P3 = "r" * 16
+    T4, T5 = "w" * 16, "x" * 16
+    E1, E2, E3, E4, E5 = "e" * 16, "f" * 16, "g" * 16, "h" * 16, "i" * 16
+
+    def starting_point(self):
+        return document(
+            project(P1, tasks=[task(T1, entries=[entry(self.E1, end="2026-08-10 10:00:00"),
+                                                 entry(self.E5, start="2026-08-10 08:00:00")]),
+                               task(T2, tid=2)]),
+            project(P2, tasks=[task(T3, tid=3, entries=[entry(self.E2)])]))
+
+    def incoming(self):
+        """A first pass that creates, moves, deletes and starts things."""
+        return [
+            {"s": 1, "op": "project.create", "uid": self.P3, "f": {"name": "Neu"}},
+            {"s": 2, "op": "task.create", "uid": self.T4, "project": self.P3,
+             "f": {"task_name": "Angelegt"}},
+            {"s": 3, "op": "task.move", "uid": T2, "project": self.P3},
+            {"s": 4, "op": "entry.add", "uid": self.E3, "task": self.T4,
+             "start": "2026-08-10 11:00:00"},
+            {"s": 5, "op": "project.delete", "uid": P2, "ts": "2026-08-10 12:00:00"},
+            {"s": 6, "op": "entry.move", "uid": self.E1, "task": T2},
+        ]
+
+    def local(self):
+        """Unsent work naming what the first pass made, moved and removed."""
+        return [
+            {"lc": 1, "op": "task.set", "uid": self.T4, "f": {"priority": 3}},
+            {"lc": 2, "op": "task.create", "uid": self.T5, "project": self.P3,
+             "f": {"task_name": "Lokal"}},
+            {"lc": 3, "op": "entry.add", "uid": self.E4, "task": self.T5,
+             "start": "2026-08-10 13:00:00"},
+            {"lc": 4, "op": "entry.close", "uid": self.E3, "end": "2026-08-10 11:30:00"},
+            {"lc": 5, "op": "task.move", "uid": T1, "project": self.P3},
+            {"lc": 6, "op": "task.set", "uid": T3, "f": {"priority": 1}},
+            {"lc": 7, "op": "entry.set", "uid": self.E1,
+             "f": {"start_time": "2026-08-10 09:15:00"}},
+        ]
+
+    def the_old_way(self, doc):
+        """Both passes as reconcile() made them before: each with its own lookups."""
+        local = self.local()
+        unpushed = {op["uid"] for op in local if op["op"] == "entry.add"}
+        report = apply_ops(doc, self.incoming(), now="2026-08-10 14:00:00",
+                           unpushed=unpushed)
+        floor = report.highest_seq
+        replay = [dict(op, s=floor + i) for i, op in enumerate(local, 1)]
+        return report.absorb(apply_ops(doc, replay, now="2026-08-10 14:00:00",
+                                       unpushed=unpushed))
+
+    def test_the_lookups_are_built_once(self):
+        from tt import sync_apply
+        real = sync_apply._Index
+        with unittest.mock.patch.object(sync_apply, "_Index", side_effect=real) as built:
+            reconcile(self.starting_point(), self.incoming(), self.local(),
+                      now="2026-08-10 14:00:00")
+        self.assertEqual(built.call_count, 1)
+
+    def test_the_result_is_what_building_them_twice_gave(self):
+        old_doc = self.starting_point()
+        old = self.the_old_way(old_doc)
+        new_doc = self.starting_point()
+        new = reconcile(new_doc, self.incoming(), self.local(), now="2026-08-10 14:00:00")
+
+        self.assertEqual(new_doc, old_doc)
+        self.assertEqual((new.applied, new.ignored, new.discarded_time,
+                          new.auto_closed, new.highest_seq),
+                         (old.applied, old.ignored, old.discarded_time,
+                          old.auto_closed, old.highest_seq))
+        # And the scenario really did lean on the first pass's work - and on
+        # _settle() between the passes, which ends the session left running.
+        self.assertEqual(find_task(new_doc, self.T4)["priority"], 3)
+        self.assertIsNotNone(find_task(new_doc, self.T5))
+        self.assertIsNone(find_task(new_doc, T3))
+        self.assertEqual(find_entry(new_doc, self.E3)[0].get("end_time"),
+                         "2026-08-10 11:30:00")
+        self.assertEqual(find_entry(new_doc, self.E1)[1]["uid"], T2)
+        self.assertGreater(len(new.auto_closed), 0)
+
+
 class TestSeeding(unittest.TestCase):
     """
     The one time a whole document is sent: the first machine to reach an empty

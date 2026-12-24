@@ -29,10 +29,31 @@ it, and the next number would then start again at one - which the server has
 already seen and would discard, silently, for ever after. So the high-water
 mark is kept in a file of its own, beside the queue and written under the
 same lock, and survives the queue being emptied.
+
+WHY MOST ACCESSES DO NOT PARSE IT
+---------------------------------
+Usually the queue holds a handful of lines. After a long time offline, or
+once a whole document has been offered to an empty server, it can hold
+hundreds of thousands, and parsing every one of them on every access cost
+more than a second each time: for each redraw that shows the sync status,
+for each change the user made, and for each batch sent (issue #647). So
+counting works on the raw lines, appending reads only the end of the file,
+dropping parses only as far as the operations it drops and copies the rest
+as it is, and the worker reads only the front of the queue.
+
+The front is enough because file order is lc order, and every writer here
+keeps it so: numbers are handed out under the lock, always above everything
+already written, and appended at the end; drop() keeps the order of what
+remains. The front of the file is therefore the front of the queue, and the
+last line carries the highest number. Nothing that could lose or repeat an
+operation rests on that alone, though - head() sorts the whole queue when
+what it read does not rise, append() takes the stored mark as well, and
+drop() does not depend on the order at all.
 """
 
 import json
 import os
+import shutil
 
 from tt.filelock import locked, LockTimeout
 from tt import sync_client
@@ -59,14 +80,40 @@ class OutboxFull(RuntimeError):
 # and a push that can never fit in one request into a permanent blockage.
 MAX_PENDING = 20000
 
+# How much of the end of the file to read for its last operation. One line
+# is a few hundred bytes; a note can make one longer, and _tail() reads the
+# whole file in the rare case that this does not reach back to a line.
+_TAIL_BYTES = 64 * 1024
+
+# Line counts already taken, by file and by what the file looked like then.
+# status_summary() asks on every redraw that shows the sync status, and the
+# queue rarely changes between two of them.
+_counted = {}
+
+
+def _entry_of(line):
+    """The operation on a stripped line, or None if it is not one."""
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(entry, dict) or 'lc' not in entry:
+        return None
+    try:
+        int(entry['lc'])
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return entry
+
 
 class Outbox:
     """
     Append-only queue of operations awaiting acknowledgement.
 
-    Reading and writing are cheap enough to do per change: the queue only
-    holds what has not been sent, which under normal use is a handful of
-    lines drained every few minutes.
+    Every access but pending() costs next to nothing however long the queue
+    is (see the module docstring). pending() still parses the lot, because
+    its one regular caller - applying what arrived, which replays everything
+    not yet sent - needs every operation anyway.
     """
 
     def __init__(self, path=None, lock_path=None, highwater_path=None):
@@ -80,10 +127,10 @@ class Outbox:
         """
         Returns the queued operations in the order they were made.
 
-        Sorted by 'lc' rather than left in file order. The server stamps a
-        batch in the order it receives it and then refuses anything at or
-        below the highest number it has seen from this device - so sending
-        5 before 3 would make 3 look like a repeat and lose it.
+        Sorted by 'lc' rather than trusted to be in file order. The server
+        stamps a batch in the order it receives it and then refuses anything
+        at or below the highest number it has seen from this device - so
+        sending 5 before 3 would make 3 look like a repeat and lose it.
 
         A line that will not parse is skipped rather than raising. The queue
         is appended to by several processes and a machine can be switched off
@@ -92,33 +139,157 @@ class Outbox:
         """
         out = []
         try:
-            with open(self.path, 'r', encoding='utf-8') as f:
+            with open(self.path, 'r', encoding='utf-8', errors='replace') as f:
                 for line in f:
                     line = line.strip()
                     if not line:
                         continue
-                    try:
-                        entry = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(entry, dict) and 'lc' in entry:
+                    entry = _entry_of(line)
+                    if entry is not None:
                         out.append(entry)
         except OSError:
             return []
         out.sort(key=lambda e: int(e.get('lc', 0)))
         return out
 
+    def head(self, limit):
+        """
+        The first `limit` queued operations, in the order they were made.
+
+        What the worker sends from. It never sends more than one batch per
+        exchange, so reading the rest of a long queue - and parsing it, and
+        sealing it - was work thrown away on every cycle.
+
+        Read from the front of the file, which holds the lowest numbers (see
+        the module docstring). Checked anyway: should what was read not rise,
+        the file is not in the order this relies on, and the whole queue is
+        sorted instead - slower, but never a batch sent out of order.
+        """
+        limit = int(limit)
+        if limit <= 0:
+            return []
+        out = []
+        try:
+            with open(self.path, 'r', encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    entry = _entry_of(line)
+                    if entry is None:
+                        continue
+                    out.append(entry)
+                    if len(out) >= limit:
+                        break
+        except OSError:
+            return []
+        numbers = [int(e['lc']) for e in out]
+        if any(a >= b for a, b in zip(numbers, numbers[1:])):
+            return self.pending()[:limit]
+        return out
+
+    def has_pending(self):
+        """Whether anything at all is waiting - the cheap form of bool(pending())."""
+        return bool(self.head(1))
+
     def count(self):
-        return len(self.pending())
+        """
+        How many operations are waiting, from the number of lines.
+
+        A damaged line - a write cut short when a machine was switched off -
+        counts here although pending() skips it, until the next drop() that
+        reaches it takes it out, or drop_damaged() finds nothing else left. Until then the number shown is one too high,
+        the queue limit is reached one operation early, and the worker may
+        look once more for a batch that is not there. Nothing is sent on it.
+        """
+        try:
+            stat = os.stat(self.path)
+        except OSError:
+            return 0
+        looks = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        known = _counted.get(self.path)
+        if known is not None and known[0] == looks:
+            return known[1]
+        lines, last = 0, b'\n'
+        try:
+            with open(self.path, 'rb') as f:
+                for chunk in iter(lambda: f.read(1 << 20), b''):
+                    lines += chunk.count(b'\n')
+                    last = chunk[-1:]
+        except OSError:
+            return 0
+        if last != b'\n':
+            lines += 1                  # the last line has no newline yet
+        _counted[self.path] = (looks, lines)
+        return lines
 
     # -- the counter -----------------------------------------------------
 
     def _read_highwater(self):
+        """The stored mark, or None when there is no readable one."""
         try:
             with open(self.highwater_path, 'r', encoding='utf-8') as f:
                 return int((f.read() or '0').strip() or 0)
         except (OSError, ValueError):
-            return 0
+            return None
+
+    def _tail(self):
+        """
+        The highest number in the queue, and whether the file ends a line.
+
+        Read from the end of the file, where the highest number is. Should
+        that stretch hold no whole operation, the whole file is read - rare.
+
+        :return: (highest lc or 0, True if the file is empty or ends in '\\n')
+        """
+        try:
+            with open(self.path, 'rb') as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                if size == 0:
+                    return 0, True
+                start = max(0, size - _TAIL_BYTES)
+                f.seek(start)
+                tail = f.read()
+        except OSError:
+            return 0, True
+        ends_line = tail.endswith(b'\n')
+        lines = tail.decode('utf-8', errors='replace').split('\n')
+        if start > 0:
+            lines = lines[1:]               # the first one is cut off
+        for line in reversed(lines):
+            line = line.strip()
+            if not line:
+                continue
+            entry = _entry_of(line)
+            if entry is not None:
+                return int(entry['lc']), ends_line
+        if start > 0:
+            return self._highest_anywhere(), ends_line
+        return 0, ends_line
+
+    def _highest_anywhere(self):
+        """The highest number in the queue, reading all of it - the slow way, kept for rare cases."""
+        return max((int(e['lc']) for e in self.pending()), default=0)
+
+    def _next_lc(self):
+        """
+        The number the next operation gets. Call only under the lock.
+
+        From the stored mark, which is raised before every line is written
+        and so is never below a number in the queue - checked against the
+        last line all the same, which costs one read of the end of the file.
+        Without a readable mark the whole queue is read, as it always was:
+        a number handed out twice would be dropped by the server as a repeat.
+
+        :return: (next lc, whether a newline must go first)
+        """
+        mark = self._read_highwater()
+        last, ends_line = self._tail()
+        if mark is None:
+            last = max(last, self._highest_anywhere())
+            mark = 0
+        return max(mark, last) + 1, not ends_line
 
     def _write_highwater(self, value):
         tmp = self.highwater_path + '.tmp'
@@ -145,19 +316,16 @@ class Outbox:
         # path meant that path.
         os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
         with locked(self.lock_path):
-            existing = self.pending()
-            if len(existing) >= MAX_PENDING:
+            waiting = self.count()
+            if waiting >= MAX_PENDING:
                 raise OutboxFull(
-                    "%d operations are waiting to be sent" % len(existing))
+                    "%d operations are waiting to be sent" % waiting)
 
             # Read from disk, not from memory, because the next append may
             # well come from a different process - and taken from the
             # high-water mark as well as the queue, because a successful sync
             # empties the queue and the number must not start over.
-            next_lc = max(
-                self._read_highwater(),
-                max((int(e.get('lc', 0)) for e in existing), default=0),
-            ) + 1
+            next_lc, newline_first = self._next_lc()
 
             entry = {'op': op, 'lc': next_lc}
             entry.update({k: v for k, v in fields.items() if v is not None})
@@ -168,7 +336,11 @@ class Outbox:
             # the same number out twice.
             self._write_highwater(next_lc)
             with open(self.path, 'a', encoding='utf-8') as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + '\n')
+                # A write cut short by a machine switched off leaves a line
+                # without its end. Written straight after it, this one would
+                # join it, and the two would be lost together.
+                f.write(('\n' if newline_first else '')
+                        + json.dumps(entry, ensure_ascii=False) + '\n')
             try:
                 os.chmod(self.path, 0o600)
             except OSError:
@@ -202,15 +374,11 @@ class Outbox:
             return []
         os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
         with locked(self.lock_path):
-            existing = self.pending()
-            if not allow_overflow and len(existing) + len(operations) > MAX_PENDING:
+            if not allow_overflow and self.count() + len(operations) > MAX_PENDING:
                 raise OutboxFull(
                     "%d operations would exceed the queue limit" % len(operations))
 
-            next_lc = max(
-                self._read_highwater(),
-                max((int(e.get('lc', 0)) for e in existing), default=0),
-            ) + 1
+            next_lc, newline_first = self._next_lc()
 
             lines = []
             numbers = []
@@ -224,7 +392,7 @@ class Outbox:
 
             self._write_highwater(numbers[-1])
             with open(self.path, 'a', encoding='utf-8') as f:
-                f.write('\n'.join(lines) + '\n')
+                f.write(('\n' if newline_first else '') + '\n'.join(lines) + '\n')
             try:
                 os.chmod(self.path, 0o600)
             except OSError:
@@ -238,22 +406,83 @@ class Outbox:
         Rewrites the file rather than truncating it, because acknowledgement
         does not have to arrive in order: a batch can be partly accepted and
         partly reported as already known.
+
+        The lines that stay are copied as they are, in the order they were
+        in, so the file stays in lc order (see the module docstring) and
+        nothing is written out again differently. Lines are read and parsed
+        only until every acknowledged operation has been found; the rest of
+        the file is then copied in one piece. The worker drops the batch it
+        has just sent, which sits at the front, so on a long queue that is a
+        few hundred lines parsed rather than all of them - and since it is
+        the finding that ends the reading, not the numbers going past, it
+        does not matter whether the file really is in order.
+
+        A line that is not an operation at all goes, as it always has, once
+        a drop reads that far.
+
+        :return: How many operations were actually taken out.
         """
         done = set(int(x) for x in acknowledged_lcs)
         if not done:
             return 0
+        missing = set(done)
         with locked(self.lock_path):
-            keep = [e for e in self.pending() if int(e.get('lc', 0)) not in done]
             tmp = self.path + '.tmp'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                for entry in keep:
-                    f.write(json.dumps(entry, ensure_ascii=False) + '\n')
+            try:
+                source = open(self.path, 'rb')
+            except OSError:
+                return 0                    # nothing queued, nothing to drop
+            with source, open(tmp, 'wb') as f:
+                for raw in source:
+                    if not missing:
+                        f.write(raw)
+                        shutil.copyfileobj(source, f, 1 << 20)
+                        break
+                    entry = _entry_of(raw.decode('utf-8', errors='replace').strip())
+                    if entry is None:
+                        continue
+                    lc = int(entry['lc'])
+                    if lc in done:
+                        missing.discard(lc)
+                        continue
+                    f.write(raw if raw.endswith(b'\n') else raw + b'\n')
             try:
                 os.chmod(tmp, 0o600)
             except OSError:
                 pass
             os.replace(tmp, self.path)
-        return len(done)
+        return len(done) - len(missing)
+
+    def drop_damaged(self):
+        """
+        Removes what is left when not one line of it is an operation.
+
+        A write cut short at the very end of the queue is never sent, so it
+        is never acknowledged, and a drop() only reads as far as what it
+        drops - the line would otherwise stay, and the status would report
+        one change waiting for ever. The worker calls this when it finds
+        nothing to send. Only lines nobody can send go: if one operation is
+        still there, nothing is touched.
+
+        :return: How many lines were removed.
+        """
+        if not os.path.exists(self.path):
+            return 0
+        with locked(self.lock_path):
+            if self.has_pending():
+                return 0
+            lines = self.count()
+            if not lines:
+                return 0
+            tmp = self.path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8'):
+                pass
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self.path)
+        return lines
 
     # And deliberately no clear(). Issue #561: one used to sit here,
     # described as being "for re-seeding a machine", and nothing outside the
