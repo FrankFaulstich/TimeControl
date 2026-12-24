@@ -84,7 +84,7 @@ class TestTheButtonsAsWritten(unittest.TestCase):
         for node in ast.walk(ast.parse(_source(), VIEW)):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == 'number_input'
-                    and any(k.arg == 'key' and 'today_priority_key' in ast.unparse(k.value)
+                    and any(k.arg == 'key' and ast.unparse(k.value) == 'priority_key'
                             for k in node.keywords)):
                 self.assertFalse(any(k.arg == 'help' for k in node.keywords))
                 return
