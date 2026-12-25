@@ -365,6 +365,14 @@ def _seed_lock_path():
     return os.path.join(sync_client.config_dir(), 'sync_seed.lock')
 
 
+def switches_path():
+    return os.path.join(sync_client.config_dir(), 'sync_switches.json')
+
+
+def _switches_lock_path():
+    return os.path.join(sync_client.config_dir(), 'sync_switches.lock')
+
+
 def staged_snapshot_path():
     """
     Where the drawing thread leaves a document for the worker to offer.
@@ -390,7 +398,10 @@ _DEFAULT_STATE = {
     'next_attempt': 0,    # epoch seconds before which not to try again
     'server_head': 0,     # how far the log had got when last asked
     'account': None,      # whose log base_seq is measured against
-    'was_off': False,     # synchronisation was switched off since the last offer
+    # Synchronisation was switched off since the last offer - as versions
+    # before issue #657 noted it, for every installation on this machine at
+    # once. Still read, no longer set: see _note_switch().
+    'was_off': False,
     'snapshot_seq': 0,      # the point the server's snapshot covers, 0 for none
     'snapshot_staged': 0,   # a document waiting to be offered, by sequence number
     'snapshot_tried': 0,    # epoch seconds of the last offer, successful or not
@@ -469,6 +480,107 @@ def write_state(changes, required=False):
         # State is a convenience, not the truth. The queue and the log are
         # the truth, and both survive this going wrong.
         return read_state()
+
+
+# ---------------------------------------------------------------------------
+# The switch: which installation had synchronisation on, and which had it off.
+#
+# Everything else in this directory belongs to the machine, but the switch
+# does not. It is in config.json, and every installation has its own: a second
+# checkout, a test run, an older copy kept beside the new one. All of them
+# come through ensure_started(), and all of them find the same directory here.
+# So what is remembered about the switch is remembered per installation
+# (issue #657).
+# ---------------------------------------------------------------------------
+
+def _installation():
+    """
+    What tells this installation from the others: the folder its config.json
+    is read from, which every entry point takes from the working directory.
+    """
+    return os.path.normcase(os.path.realpath(os.curdir))
+
+
+def _read_switches():
+    """Returns {installation: whether it was on when last seen}."""
+    try:
+        with open(switches_path(), 'r', encoding='utf-8') as f:
+            stored = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {k: v for k, v in stored.items() if isinstance(v, bool)}
+
+
+def _write_switches(switches):
+    tmp = switches_path() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(switches, f, indent=2)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, switches_path())
+
+
+def _note_switch(on):
+    """
+    Remembers how this installation's switch stands, and has the document
+    offered again when it has gone from off to on.
+
+    While the feature is off nothing is recorded - that is what off means - so
+    the changes made in between exist nowhere but this machine. Switching it
+    back on has to make the machine describe itself again, or those changes
+    are silently absent from the other one for ever, and the other machine's
+    version of the same objects quietly wins.
+
+    Only this installation's own switch counts. This used to be one mark in
+    the state file, set by any process that had synchronisation off: starting
+    a second checkout was enough to make the installation that does
+    synchronise offer everything it had, thousands of operations that every
+    other machine then had to replay (issue #657).
+
+    Kept on disk, because off and on can be on either side of a restart. In a
+    file of its own rather than in the state file, because an older version
+    drops every key it does not know from that one whenever it writes it.
+
+    An older version also still sets the old mark. An installation seen here
+    before knows how its own switch stood, so the mark is somebody else's and
+    is ignored. One not seen before may have set it itself, before it was
+    updated, and offers.
+
+    Never raises. What could not be written is tried again on the next redraw.
+    """
+    try:
+        here = _installation()
+        if _read_switches().get(here) is on:
+            return                                # the ordinary redraw
+        with locked(_switches_lock_path()):
+            switches = _read_switches()
+            before = switches.get(here)
+            if before is on:
+                return
+            state = read_state()
+            offer = on and (before is False or bool(state['was_off']))
+            if offer:
+                # First, so that a machine switched off between the two
+                # writes offers once too often rather than not at all.
+                write_state({'was_off': False, 'seeded': False}, required=True)
+            switches[here] = on
+            try:
+                _write_switches(switches)
+            except OSError:
+                if offer:
+                    # Taken back. Otherwise the switch would go on looking
+                    # as if it had just been turned, and the whole document
+                    # would be offered on every redraw.
+                    write_state({'was_off': state['was_off'],
+                                 'seeded': state['seeded']})
+                raise
+        sync_log.log('switched', on=on, offer=offer)
+    except (OSError, LockTimeout):
+        pass
 
 
 def failure_on_record():
@@ -1822,17 +1934,9 @@ def ensure_started(config=None):
         sync_cfg = config.get('sync') if isinstance(config, dict) else None
         if not isinstance(sync_cfg, dict) or not sync_cfg.get('enabled'):
             stop()
-            # Remember the gap. While the feature is off nothing is recorded -
-            # that is what off means - so the changes made in between exist
-            # nowhere but this machine. Switching it back on has to make the
-            # machine describe itself again, or those changes are silently
-            # absent from the other one for ever, and the other machine's
-            # version of the same objects quietly wins.
-            if not read_state().get('was_off'):
-                write_state({'was_off': True})
+            _note_switch(False)
             return False
-        if read_state().get('was_off'):
-            write_state({'was_off': False, 'seeded': False})
+        _note_switch(True)
         # Recorded on every redraw, so the cycle can tell whether the address
         # it is about to use is still the one being asked for.
         state = read_state()

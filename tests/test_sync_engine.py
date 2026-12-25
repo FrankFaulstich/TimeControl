@@ -1,6 +1,8 @@
 import contextlib
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -1636,19 +1638,245 @@ class TestSwitchingItOffAndOnAgain(EngineTestCase):
         sync_engine.write_state({'seeded': True})
 
         sync_engine.ensure_started({'sync': {'enabled': False}})
-        self.assertTrue(sync_engine.read_state()['was_off'])
+        self.assertTrue(sync_engine.read_state()['seeded'],
+                        "there is nobody to offer it to while it is off")
 
         sync_engine.ensure_started({'sync': {'enabled': True}})
-        state = sync_engine.read_state()
-        self.assertFalse(state['seeded'],
+        self.assertFalse(sync_engine.read_state()['seeded'],
                          "the changes made while it was off reach nobody")
-        self.assertFalse(state['was_off'])
 
     def test_staying_on_does_not_keep_re_offering(self):
         sync_engine.write_state({'seeded': True})
         for _ in range(3):
             sync_engine.ensure_started({'sync': {'enabled': True}})
         self.assertTrue(sync_engine.read_state()['seeded'])
+
+
+ON = {'sync': {'enabled': True}}
+OFF = {'sync': {'enabled': False}}
+
+
+class TestSeveralInstallationsOnOneMachine(EngineTestCase):
+    """
+    The sync state belongs to the machine, the switch to the installation: it
+    is in the config.json of each. A second one with synchronisation off used
+    to make the first offer its whole document again (issue #657).
+    """
+
+    def setUp(self):
+        super().setUp()
+        # Without this a worker would be started that outlives the test.
+        loop = unittest.mock.patch.object(sync_engine, '_loop')
+        loop.start()
+        self.addCleanup(loop.stop)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.first = self.installation()
+        self.second = self.installation()
+
+    def installation(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        return folder
+
+    def redraw(self, folder, config):
+        """What a redraw in that installation does about the switch."""
+        os.chdir(folder)
+        sync_engine.ensure_started(config)
+
+    def state_file(self):
+        with open(sync_engine.state_path(), 'rb') as f:
+            return f.read()
+
+    def synchronised(self):
+        """The first installation, running and with its document offered."""
+        self.redraw(self.first, ON)
+        sync_engine.write_state({'seeded': True})
+
+    def test_one_that_is_off_does_not_touch_the_state(self):
+        self.synchronised()
+        before = self.state_file()
+
+        self.redraw(self.second, OFF)
+        self.redraw(self.second, {})
+        self.assertEqual(self.state_file(), before)
+
+        self.redraw(self.first, ON)
+        self.assertEqual(self.state_file(), before)
+
+    def test_the_first_ones_own_gap_is_still_remembered(self):
+        self.synchronised()
+        self.redraw(self.first, OFF)
+        self.redraw(self.second, OFF)
+        self.redraw(self.first, ON)
+        self.assertFalse(sync_engine.read_state()['seeded'])
+
+    def test_switching_the_second_one_on_offers_its_document(self):
+        """
+        That the first has offered its own says nothing about this one.
+        """
+        self.synchronised()
+        self.redraw(self.second, OFF)
+        self.redraw(self.second, ON)
+        self.assertFalse(sync_engine.read_state()['seeded'])
+
+        sync_engine.write_state({'seeded': True})
+        self.redraw(self.first, ON)
+        self.redraw(self.second, ON)
+        self.assertTrue(sync_engine.read_state()['seeded'], "once is enough")
+
+    def test_the_same_folder_by_another_path_is_the_same_installation(self):
+        self.synchronised()
+        self.redraw(self.first, OFF)
+        link = os.path.join(self.installation(), 'link')
+        try:
+            os.symlink(self.first, link)
+        except (OSError, NotImplementedError):
+            self.skipTest('no symbolic links here')
+        self.redraw(link, ON)
+        self.assertFalse(sync_engine.read_state()['seeded'])
+
+    def test_the_mark_of_an_older_version_is_not_taken_for_ones_own(self):
+        """
+        A copy from before issue #657 still marks the state for everybody,
+        and drops from it whatever it does not know.
+        """
+        self.synchronised()
+        for _ in range(2):
+            sync_engine.write_state({'was_off': True})
+            self.redraw(self.first, ON)
+            self.assertTrue(sync_engine.read_state()['seeded'])
+
+    def test_a_gap_from_before_the_update_is_not_lost(self):
+        """
+        Switched off under an older version, updated, switched on again: that
+        old mark is all there is to know it by.
+        """
+        sync_engine.write_state({'seeded': True, 'was_off': True})
+        self.redraw(self.first, ON)
+        state = sync_engine.read_state()
+        self.assertFalse(state['seeded'])
+        self.assertFalse(state['was_off'])
+
+    def test_updating_alone_does_not_offer_again(self):
+        sync_engine.write_state({'seeded': True})
+        self.redraw(self.first, ON)
+        self.assertTrue(sync_engine.read_state()['seeded'])
+
+    def test_a_switch_that_cannot_be_noted_does_not_offer_every_time(self):
+        """
+        The switch would look just turned on every redraw, and every one
+        would queue the whole document.
+        """
+        self.synchronised()
+        self.redraw(self.first, OFF)
+
+        with unittest.mock.patch.object(sync_engine, '_write_switches',
+                                        side_effect=OSError('read-only')):
+            self.redraw(self.first, ON)
+        self.assertTrue(sync_engine.read_state()['seeded'])
+
+        self.redraw(self.first, ON)
+        self.assertFalse(sync_engine.read_state()['seeded'],
+                         "the gap must not be forgotten over it")
+
+    def test_a_damaged_file_stops_nothing(self):
+        for damaged in ('', '[1, 2]', '{"x": 3}', '{'):
+            with self.subTest(damaged=damaged):
+                with open(sync_engine.switches_path(), 'w', encoding='utf-8') as f:
+                    f.write(damaged)
+                sync_engine.write_state({'seeded': True})
+                self.redraw(self.first, ON)
+                self.assertTrue(sync_engine.read_state()['seeded'])
+                self.redraw(self.first, OFF)
+                self.redraw(self.first, ON)
+                self.assertFalse(sync_engine.read_state()['seeded'])
+
+
+class TestSeveralProcessesOnOneMachine(unittest.TestCase):
+    """
+    The same as it was reported: processes of their own, each started in its
+    own folder with its own config.json, sharing one directory. Every call
+    below is a new process, so everything here also holds across a restart.
+    """
+
+    REDRAW = '''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from tt import sync_client, sync_engine
+from tt.TimeTracker import TimeTracker
+sync_client.load_credentials = lambda: {'token': 't', 'base_url': 'https://x/index.php'}
+sync_engine._loop = lambda stopping: None
+with open('config.json', encoding='utf-8') as f:
+    config = json.load(f)
+tracker = TimeTracker()
+for name in sys.argv[2:]:
+    tracker.add_main_project(name)
+sync_engine.bring_up_to_date(tracker, config)
+'''
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.shared = os.path.join(self.root, 'shared')
+        self.env = dict(os.environ, TC_CONFIG_DIR=self.shared)
+
+        self.first = self.installation('first', on=True)
+        self.redraw(self.first, 'Before')
+        self.sent()
+
+    def installation(self, name, on):
+        folder = os.path.join(self.root, name)
+        os.makedirs(folder)
+        self.switch(folder, on)
+        return folder
+
+    def switch(self, folder, on):
+        with open(os.path.join(folder, 'config.json'), 'w', encoding='utf-8') as f:
+            json.dump({'language': 'en', 'sync': {'enabled': on}}, f)
+
+    def redraw(self, folder, *new_projects):
+        project = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+        subprocess.run([sys.executable, '-c', self.REDRAW, project, *new_projects],
+                       cwd=folder, env=self.env, check=True, timeout=60)
+
+    def queued(self):
+        """The names of the projects waiting to be sent."""
+        with unittest.mock.patch.dict(os.environ, self.env):
+            return [op['f'].get('name') for op in Outbox().pending()
+                    if op['op'] == 'project.create']
+
+    def sent(self):
+        with unittest.mock.patch.dict(os.environ, self.env):
+            outbox = Outbox()
+            outbox.drop([int(op['lc']) for op in outbox.pending()])
+
+    def state(self):
+        with open(os.path.join(self.shared, 'sync_state.json'), 'rb') as f:
+            return f.read()
+
+    def test_a_second_process_without_sync_changes_nothing(self):
+        before = self.state()
+        second = self.installation('second', on=False)
+
+        self.redraw(second, 'Elsewhere')
+        self.assertEqual(self.state(), before)
+
+        self.redraw(self.first)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.queued(), [], "the whole document was offered again")
+
+    def test_switching_off_and_on_again_offers_the_document(self):
+        self.switch(self.first, on=False)
+        self.redraw(self.first, 'Meanwhile')
+        self.assertEqual(self.queued(), [])
+
+        self.switch(self.first, on=True)
+        self.redraw(self.first)
+        self.assertEqual(self.queued(), ['Before', 'Meanwhile'])
+
+        self.sent()
+        self.redraw(self.first)
+        self.assertEqual(self.queued(), [], "offered more than once")
 
 
 class TestTheInterval(EngineTestCase):
