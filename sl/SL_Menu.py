@@ -437,7 +437,9 @@ render_icon_button_css()
 if 'tracker' not in st.session_state:
     st.session_state.tracker = TimeTracker()
     st.session_state.tracker.initialize_dependencies()
-    st.session_state.tracker.set_today_flag_for_due_tasks() # Set 'today' flag for tasks due today
+    # The 'today' flag for tasks due today, once per session - below, so a
+    # data file another program is saving just now does not fail the start.
+    st.session_state.today_flags_due = True
     st.session_state.update_check = {'available': False}
 else:
     # Checked against the disk on every rerun (i.e. on every click/navigation),
@@ -459,6 +461,16 @@ else:
     try:
         st.session_state.tracker.reload_data()
     except (json.JSONDecodeError, OSError, LockTimeout):
+        pass
+
+# Set 'today' flag for tasks due today. A data file another program holds
+# just now (issue #654) is no reason to fail the start: the next run tries
+# again, until it has been done once.
+if st.session_state.get('today_flags_due'):
+    try:
+        st.session_state.tracker.set_today_flag_for_due_tasks()
+        st.session_state.today_flags_due = False
+    except LockTimeout:
         pass
 
 # Out of the sight of the collection Streamlit runs after every run, once it
@@ -618,8 +630,21 @@ def nav_fresh_cb(menu):
     st.session_state.menu = menu
 
 
+def _lock_busy_message():
+    """What a LockTimeout means to the user (issue #654)."""
+    return _("The data file is busy: it is being saved elsewhere at the moment, "
+             "for example by the MCP server. What you just did was not saved. "
+             "Please try again in a moment.")
+
+
 def _report_unsaved(error):
-    """The feedback line for a change a callback could not save."""
+    """
+    The feedback line for a change a callback could not save. A data file
+    that was busy is said in words rather than as the lock file's path.
+    """
+    if isinstance(error, LockTimeout):
+        set_feedback(_lock_busy_message(), 'error')
+        return
     set_feedback(_("The change could not be saved: {error}").format(error=error), 'error')
 
 
@@ -5704,7 +5729,17 @@ if st.session_state.menu in menu_map:
     # user clicked (issue #645).
     if st.session_state.menu not in _WORK_ROUTES:
         _note_screen(st.session_state.menu)
-    menu_map[st.session_state.menu]()
+    try:
+        menu_map[st.session_state.menu]()
+    except LockTimeout:
+        # A change the data file could not take in time: another program -
+        # the MCP server, say - was saving it, and with a large file that
+        # can take seconds (issue #654). Each writing method of the tracker
+        # gives up before it alters anything, so the change that met the
+        # lock was not made - one a view had saved just before it stays.
+        # Said here, once for every view, rather than left to Streamlit's
+        # error page; the next click starts over with the file as it is.
+        st.error(_lock_busy_message())
 else:
     st.error(f"Menu '{st.session_state.menu}' not found.")
     if st.button("Reset"):

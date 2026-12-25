@@ -66,6 +66,13 @@ BACKOFF_MAX_SECONDS = 30 * 60
 # react to a nudge promptly, long enough to cost nothing.
 TICK_SECONDS = 2.0
 
+# How long the worker waits before repeating a cycle that stopped at one of
+# this machine's own locks (issue #654) - the inbox, typically, while the
+# interface applies a large re-offer for a few seconds. Long enough not to
+# queue up behind it again at once, far shorter than the interval it would
+# otherwise wait for.
+LOCAL_BUSY_RETRY_SECONDS = 10.0
+
 # Failures that will not fix themselves by trying again. Retrying an address
 # that is not a sync server, or a token the server has revoked, for ever is
 # just noise - the user has to do something.
@@ -612,16 +619,38 @@ def run_cycle(outbox=None):
     """
     outbox = outbox or Outbox()
 
-    try:
-        with locked(_cycle_lock_path(), timeout=0.1):
+    with contextlib.ExitStack() as held:
+        # The cycle lock on its own (issue #654). Every other lock the cycle
+        # takes - the inbox, the queue, the state - raises the same
+        # LockTimeout, and caught all together they were all reported as
+        # another process syncing: applying a large re-offer holds the inbox
+        # for seconds, and the cycle that ran into it stopped half way under
+        # a log line that said something else had happened.
+        try:
+            held.enter_context(locked(_cycle_lock_path(), timeout=0.1))
+        except LockTimeout:
+            # Another process is mid-cycle. Its work is our work.
+            sync_log.log('cycle.skipped', why='another process is syncing')
+            return {'ok': True, 'skipped': 'busy'}
+        except OSError as exc:
+            sync_log.log('cycle.local_io', detail=type(exc).__name__)
+            return {'ok': False, 'error': 'local_io', 'detail': str(exc)}
+
+        try:
             return _run_cycle_locked(outbox)
-    except LockTimeout:
-        # Another process is mid-cycle. Its work is our work.
-        sync_log.log('cycle.skipped', why='another process is syncing')
-        return {'ok': True, 'skipped': 'busy'}
-    except OSError as exc:
-        sync_log.log('cycle.local_io', detail=type(exc).__name__)
-        return {'ok': False, 'error': 'local_io', 'detail': str(exc)}
+        except LockTimeout as exc:
+            # One of the locks inside, held by this machine's own work -
+            # usually the inbox, while the interface applies what arrived.
+            # Nothing is lost by stopping here: what was not filed is
+            # fetched again, what was not acknowledged is sent again. Not a
+            # failure either - no backoff, nothing shown - only a cycle to
+            # repeat, which the worker does after LOCAL_BUSY_RETRY_SECONDS.
+            lock = os.path.basename(getattr(exc, 'path', None) or '') or '?'
+            sync_log.log('cycle.lock_timeout', lock=lock)
+            return {'ok': False, 'error': 'local_busy', 'lock': lock}
+        except OSError as exc:
+            sync_log.log('cycle.local_io', detail=type(exc).__name__)
+            return {'ok': False, 'error': 'local_io', 'detail': str(exc)}
 
 
 def _since(state):
@@ -1733,6 +1762,14 @@ def _loop(stopping):
                 outcome = run_cycle()
                 if stopping.is_set():
                     return
+                if outcome.get('error') == 'local_busy':
+                    # Stopped at a lock of this machine's own (issue #654).
+                    # Not a failure to back off from, so nothing in the
+                    # state would bring the cycle round again before the
+                    # interval: the wake does, after a short pause.
+                    stopping.wait(LOCAL_BUSY_RETRY_SECONDS)
+                    _wake.set()
+                    continue
                 if outcome.get('ok') and outcome.get('more'):
                     # A backlog too large for one exchange. Carry straight on
                     # rather than waiting out the interval between each batch,

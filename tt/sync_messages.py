@@ -155,6 +155,10 @@ def _messages():
         'nothing_to_seal': _("There is nothing to seal yet. Create a project first."),
 
         'local_io': _("The synchronisation files on this computer could not be written."),
+        # Issue #654: a cycle that stopped at one of this machine's own locks.
+        # Not recorded as a failure, and repeated a few seconds later.
+        'local_busy': _("The synchronisation files on this computer were busy. "
+                        "It will be tried again in a few seconds."),
         'snapshot_unavailable': _("The stored copy of the data could not be fetched from "
                                   "the server, so catching up had to stop."),
         # Both mean the same thing and neither clears itself: the batch is too
