@@ -3479,3 +3479,9 @@ msgstr "{count} modifications faites entre le {since} et le {last} n’ont pas �
 
 msgid "OK"
 msgstr "OK"
+
+msgid "The data file is busy: it is being saved elsewhere at the moment, for example by the MCP server. What you just did was not saved. Please try again in a moment."
+msgstr "Le fichier de données est occupé : il est en cours d’enregistrement ailleurs, par exemple par le serveur MCP. Votre dernière action n’a pas été enregistrée. Veuillez réessayer dans un instant."
+
+msgid "The synchronisation files on this computer were busy. It will be tried again in a few seconds."
+msgstr "Les fichiers de synchronisation de cet ordinateur étaient occupés. Une nouvelle tentative aura lieu dans quelques secondes."

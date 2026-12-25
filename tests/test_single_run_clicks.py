@@ -44,6 +44,11 @@ if streamlit_installed():
 from tt.TimeTracker import TimeTracker
 from tt.filelock import LockTimeout
 
+# What a busy data file is reported as (issue #654): in words, not the lock file's path.
+BUSY = ("The data file is busy: it is being saved elsewhere at the moment, "
+        "for example by the MCP server. What you just did was not saved. "
+        "Please try again in a moment.")
+
 # The callbacks that only change the screen, and what each takes as the menu.
 NAVIGATING = {'nav_cb': 0, 'nav_fresh_cb': 0, '_leave_email_cb': 0, '_cancel_task_form_cb': 1}
 CALLBACKS = set(NAVIGATING) | {'_start_work_cb', '_mark_done_cb', '_stop_work_cb', '_daily_report_cb',
@@ -334,7 +339,7 @@ class TestTheTodayList(_App, unittest.TestCase):
         with mock.patch.object(tracker, 'start_work', side_effect=LockTimeout('the file is busy')), \
                 mock.patch.object(tracker, 'update_task', side_effect=OSError('the disk is full')):
             self._click('start_today_task_Alpha_One_0')
-            self.assertIn('The change could not be saved: the file is busy',
+            self.assertIn(BUSY,
                           [e.value for e in self.app.error])
             self._click('done_today_task_Alpha_Two_1')
             self.assertIn('The change could not be saved: the disk is full',
@@ -416,7 +421,7 @@ class TestTheToolbar(_App, unittest.TestCase):
         with mock.patch.object(self.app.session_state['tracker'], 'stop_work',
                                side_effect=LockTimeout('the file is busy')):
             self._click('toolbar_stop_btn')
-        self.assertIn('The change could not be saved: the file is busy',
+        self.assertIn(BUSY,
                       [e.value for e in self.app.error])
 
     def test_the_daily_report(self):

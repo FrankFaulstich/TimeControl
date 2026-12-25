@@ -36,7 +36,16 @@ else:
 
 
 class LockTimeout(RuntimeError):
-    """Raised when the lock could not be taken within the deadline."""
+    """
+    Raised when the lock could not be taken within the deadline.
+
+    Carries the lock file it was about, so that a caller holding several
+    locks at once can tell which one it was (issue #654).
+    """
+
+    def __init__(self, message, path=None):
+        super().__init__(message)
+        self.path = path
 
 
 # One lock per lock file, for the threads of this process. The registry has to
@@ -91,7 +100,7 @@ def locked(path, timeout=5.0):
     # the two mechanisms cannot disagree.
     mine = _in_process_lock(path)
     if not mine.acquire(timeout=max(0.0, deadline - time.monotonic())):
-        raise LockTimeout("could not lock %s within %.1fs" % (path, timeout))
+        raise LockTimeout("could not lock %s within %.1fs" % (path, timeout), path)
 
     try:
         handle = open(path, 'a+b')
@@ -115,7 +124,7 @@ def locked(path, timeout=5.0):
                 if time.monotonic() >= deadline:
                     handle.close()
                     raise LockTimeout("could not lock %s within %.1fs"
-                                      % (path, timeout))
+                                      % (path, timeout), path)
                 time.sleep(0.02)
 
         try:

@@ -43,6 +43,11 @@ if streamlit_installed():
 from tt.TimeTracker import TimeTracker
 from tt.filelock import LockTimeout
 
+# What a busy data file is reported as (issue #654): in words, not the lock file's path.
+BUSY = ("The data file is busy: it is being saved elsewhere at the moment, "
+        "for example by the MCP server. What you just did was not saved. "
+        "Please try again in a moment.")
+
 
 class NoOutbox:
     """The sync queue, switched off whatever config.json says."""
@@ -290,7 +295,7 @@ class TestWhatTheUserSets(_Today):
         tracker = self.app.session_state.tracker
         with mock.patch.object(type(tracker), 'update_task', side_effect=LockTimeout('the file is busy')):
             self._send(self._typed('Work', 'Typing', 6))
-        self.assertIn('The change could not be saved: the file is busy',
+        self.assertIn(BUSY,
                       [e.value for e in self.app.error])
         self._run()
         self.assertEqual(self._priority('Work', 'Typing'), 0)

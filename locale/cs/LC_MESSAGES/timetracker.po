@@ -3324,3 +3324,9 @@ msgstr "Změny ({count}) provedené mezi {since} a {last} nebyly synchronizován
 
 msgid "OK"
 msgstr "OK"
+
+msgid "The data file is busy: it is being saved elsewhere at the moment, for example by the MCP server. What you just did was not saved. Please try again in a moment."
+msgstr "Datový soubor je právě obsazený: ukládá se jinde, například serverem MCP. Vaše poslední akce nebyla uložena. Zkuste to prosím za chvíli znovu."
+
+msgid "The synchronisation files on this computer were busy. It will be tried again in a few seconds."
+msgstr "Synchronizační soubory na tomto počítači byly obsazené. Za několik sekund se to zkusí znovu."

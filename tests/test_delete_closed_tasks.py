@@ -279,7 +279,7 @@ class TestTheScreen(_Scratch):
             self._delete_all()
         self.assertEqual(len(_left(_elsewhere())), 5)
         self.assertEqual(len(self.app.error), 1)
-        self.assertIn('could not be saved', self.app.error[0].value)
+        self.assertIn('was not saved', self.app.error[0].value)
         self.assertEqual(self.app.session_state.menu, 'delete_all_closed_tasks')
 
     def test_the_click_costs_one_run(self):
