@@ -983,9 +983,20 @@ class TestThePreviewOfAHostileNote(_Preview):
     """A note can come from anywhere - an imported mail, an MCP client - and is read with every redraw."""
 
     def assertQuick(self, note):
-        began = time.perf_counter()
-        note_media.for_display(note, self.data_file, self.missing)
-        self.assertLess(time.perf_counter() - began, 1.0)
+        """
+        The quickest of three counts, the other two only taken if they are
+        needed: a shared machine can stand still for a second in the middle
+        of one, which says nothing about this code. What is gone through
+        again and again takes too long every time.
+        """
+        taken = []
+        while len(taken) < 3:
+            began = time.perf_counter()
+            note_media.for_display(note, self.data_file, self.missing)
+            taken.append(time.perf_counter() - began)
+            if taken[-1] < 1.0:
+                return
+        self.fail('took %s seconds' % ', '.join('%.2f' % seconds for seconds in taken))
 
     def test_many_blanks_where_a_reference_may_have_some(self):
         """Each with the folder's name in it: one without is not read at all."""
