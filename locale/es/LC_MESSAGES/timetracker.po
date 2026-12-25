@@ -3509,3 +3509,15 @@ msgstr "Configuración de listas guardada."
 
 msgid "The change could not be saved: {error}"
 msgstr "No se pudo guardar el cambio: {error}"
+
+msgid "Changes are not being synchronised: the queue of changes waiting to be sent is full."
+msgstr "Los cambios no se están sincronizando: la cola de cambios pendientes de envío está llena."
+
+msgid "{count} changes made since {since} were kept on this machine only."
+msgstr "{count} cambios hechos desde {since} solo se guardaron en este equipo."
+
+msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
+msgstr "{count} cambios hechos entre {since} y {last} no se sincronizaron porque la cola de cambios pendientes de envío estaba llena. Solo se guardaron en este equipo."
+
+msgid "OK"
+msgstr "Aceptar"

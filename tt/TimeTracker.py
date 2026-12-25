@@ -474,6 +474,10 @@ class TimeTracker:
         tracking their time. The cost is that the change is not synced; the
         cost of the alternative is that the app stops working.
 
+        Not unnoticed, though, when the queue is full (issue #653): the
+        queue records every change it refuses before it raises, and the
+        interface shows that record until the user has seen it.
+
         :param op: One of the operation names the server accepts.
         """
         if self.op_outbox is None:

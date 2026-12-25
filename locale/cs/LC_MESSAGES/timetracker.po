@@ -3312,3 +3312,15 @@ msgstr "Nastavení seznamů bylo uloženo."
 
 msgid "The change could not be saved: {error}"
 msgstr "Změnu se nepodařilo uložit: {error}"
+
+msgid "Changes are not being synchronised: the queue of changes waiting to be sent is full."
+msgstr "Změny se nesynchronizují: fronta změn čekajících na odeslání je plná."
+
+msgid "{count} changes made since {since} were kept on this machine only."
+msgstr "Změny ({count}) provedené od {since} zůstaly jen na tomto počítači."
+
+msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
+msgstr "Změny ({count}) provedené mezi {since} a {last} nebyly synchronizovány, protože fronta změn čekajících na odeslání byla plná. Zůstaly jen na tomto počítači."
+
+msgid "OK"
+msgstr "OK"

@@ -3033,3 +3033,15 @@ msgstr "Update check skipped: no repository is configured."
 
 msgid "The change could not be saved: {error}"
 msgstr "The change could not be saved: {error}"
+
+msgid "Changes are not being synchronised: the queue of changes waiting to be sent is full."
+msgstr "Changes are not being synchronised: the queue of changes waiting to be sent is full."
+
+msgid "{count} changes made since {since} were kept on this machine only."
+msgstr "{count} changes made since {since} were kept on this machine only."
+
+msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
+msgstr "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
+
+msgid "OK"
+msgstr "OK"

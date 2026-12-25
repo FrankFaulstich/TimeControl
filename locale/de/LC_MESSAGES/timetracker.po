@@ -3370,3 +3370,15 @@ msgstr "Einstellungen für Listen gespeichert."
 
 msgid "The change could not be saved: {error}"
 msgstr "Die Änderung konnte nicht gespeichert werden: {error}"
+
+msgid "Changes are not being synchronised: the queue of changes waiting to be sent is full."
+msgstr "Änderungen werden nicht synchronisiert: Die Warteschlange der zu sendenden Änderungen ist voll."
+
+msgid "{count} changes made since {since} were kept on this machine only."
+msgstr "{count} Änderungen seit {since} wurden nur auf diesem Rechner gespeichert."
+
+msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
+msgstr "{count} Änderungen zwischen {since} und {last} wurden nicht synchronisiert, weil die Warteschlange der zu sendenden Änderungen voll war. Sie wurden nur auf diesem Rechner gespeichert."
+
+msgid "OK"
+msgstr "OK"
