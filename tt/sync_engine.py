@@ -1887,13 +1887,28 @@ def status_summary():
     means the document the server holds in place of the early log.
 
     :return: dict with 'state' as one of 'off', 'never', 'ok', 'failing';
-             plus 'last_ok', 'error', 'pending' and 'incoming'.
+             plus 'last_ok', 'error', 'pending' and 'incoming', and what the
+             queue refused when it was full (issue #653): 'queue_full',
+             whether the next change would be refused, and 'refused', the
+             record Outbox.refused() keeps until the user has seen it, or
+             None.
     """
     state = read_state()
+    pending, queue_full, refused = 0, False, None
     try:
-        pending = Outbox().count()
+        outbox = Outbox()
+        pending = outbox.count()
     except Exception:
-        pending = 0
+        outbox = None
+    if outbox is not None:
+        try:
+            queue_full = bool(pending) and outbox.is_full()
+        except Exception:
+            queue_full = False
+        try:
+            refused = outbox.refused()
+        except Exception:
+            refused = None
     incoming = len(read_inbox())
 
     if state.get('last_error'):
@@ -1911,4 +1926,6 @@ def status_summary():
         'pending': pending,
         'incoming': incoming,
         'base_seq': state.get('base_seq', 0),
+        'queue_full': queue_full,
+        'refused': refused,
     }

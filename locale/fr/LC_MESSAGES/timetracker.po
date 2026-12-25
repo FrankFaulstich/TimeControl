@@ -3467,3 +3467,15 @@ msgstr "Paramètres des listes enregistrés."
 
 msgid "The change could not be saved: {error}"
 msgstr "La modification n'a pas pu être enregistrée : {error}"
+
+msgid "Changes are not being synchronised: the queue of changes waiting to be sent is full."
+msgstr "Les modifications ne sont pas synchronisées : la file des modifications en attente d’envoi est pleine."
+
+msgid "{count} changes made since {since} were kept on this machine only."
+msgstr "{count} modifications faites depuis le {since} n’ont été conservées que sur cet ordinateur."
+
+msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
+msgstr "{count} modifications faites entre le {since} et le {last} n’ont pas été synchronisées, car la file des modifications en attente d’envoi était pleine. Elles n’ont été conservées que sur cet ordinateur."
+
+msgid "OK"
+msgstr "OK"

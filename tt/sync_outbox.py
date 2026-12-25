@@ -49,14 +49,39 @@ last line carries the highest number. Nothing that could lose or repeat an
 operation rests on that alone, though - head() sorts the whole queue when
 what it read does not rise, append() takes the stored mark as well, and
 drop() does not depend on the order at all.
+
+THE LIMIT, AND WHAT IT COUNTS
+-----------------------------
+MAX_PENDING stops a queue growing without bound while syncing is broken.
+It counts the changes made here, not a document offered to a server
+(issue #653). Offering one is a single finite batch, allowed past the limit
+because it then drains - 13,800 operations for a real document, 631,000 for
+a large one - and while it drained, the limit counted it too: every change
+the user made in that time was refused, swallowed by TimeTracker._emit(),
+and never reached the other machines, with nothing anywhere to say so.
+
+So the numbers such a batch was given are noted beside the queue, and what
+of them is still waiting is left out of the count the limit is checked
+against. That needs no parsing: the batch's numbers are consecutive and
+the queue is in lc order, so what is left of it is bounded by its last
+number and the lowest number still queued. The bound is exact while the
+queue drains from the front, which is how the worker drains it; should it
+ever be too high, the limit is only that much more generous.
+
+A change refused all the same - twenty thousand of the user's own, a sync
+broken for a very long time - is recorded beside the queue as well, and
+logged. The interface reads that record and says so until the user has
+seen it (see refused()).
 """
 
 import json
 import os
 import shutil
 
+from datetime import datetime
+
 from tt.filelock import locked, LockTimeout
-from tt import sync_client
+from tt import sync_client, sync_log
 
 
 def outbox_path():
@@ -69,6 +94,11 @@ def _lock_path():
 
 def _highwater_path():
     return os.path.join(sync_client.config_dir(), 'sync_outbox.hw')
+
+
+def _beside(path, suffix):
+    """A file of the queue's own beside it: q.jsonl -> q<suffix>."""
+    return os.path.splitext(path)[0] + suffix
 
 
 class OutboxFull(RuntimeError):
@@ -116,10 +146,15 @@ class Outbox:
     not yet sent - needs every operation anyway.
     """
 
-    def __init__(self, path=None, lock_path=None, highwater_path=None):
+    def __init__(self, path=None, lock_path=None, highwater_path=None,
+                 seeds_path=None, refused_path=None):
         self.path = path or outbox_path()
         self.lock_path = lock_path or _lock_path()
         self.highwater_path = highwater_path or _highwater_path()
+        # Beside the queue, whichever queue it is: the app's own, or one a
+        # caller pointed elsewhere.
+        self.seeds_path = seeds_path or _beside(self.path, '.seeds')
+        self.refused_path = refused_path or _beside(self.path, '.refused')
 
     # -- reading ---------------------------------------------------------
 
@@ -223,6 +258,213 @@ class Outbox:
         _counted[self.path] = (looks, lines)
         return lines
 
+    # -- what the limit counts (issue #653) --------------------------------
+
+    def _seed_ranges(self):
+        """
+        The (first, last) numbers of each offered batch noted, or [].
+
+        One "first last" per line. Plain text rather than JSON: this is read
+        on every append, and an append reads no more than the end of the
+        queue and its first line (see TestALongQueueIsNotReadInFull).
+        """
+        ranges = []
+        try:
+            with open(self.seeds_path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) != 2:
+                        continue
+                    try:
+                        first, last = int(parts[0]), int(parts[1])
+                    except ValueError:
+                        continue
+                    if first <= last:
+                        ranges.append((first, last))
+        except OSError:
+            return []
+        return ranges
+
+    def _seeds_waiting(self, front=None):
+        """
+        How many operations of the offered batches are still queued, at most.
+
+        From the lowest number still queued: every number below it has
+        gone, and a batch's numbers are consecutive, so what is left of it
+        is at most the stretch from there to its last number.
+        """
+        ranges = self._seed_ranges()
+        if not ranges:
+            return 0
+        if front is None:
+            first = self.head(1)
+            if not first:
+                return 0
+            front = int(first[0]['lc'])
+        return sum(last - max(first, front) + 1
+                   for first, last in ranges if last >= front)
+
+    def user_count(self):
+        """
+        How many of the changes made here are waiting - what the limit counts.
+
+        count() less what is left of an offered document. Never below zero,
+        whatever the two files say.
+        """
+        waiting = self.count()
+        if not waiting:
+            return 0
+        return max(0, waiting - self._seeds_waiting())
+
+    def is_full(self):
+        """Whether the next change made here would be refused."""
+        return self.user_count() >= MAX_PENDING
+
+    def _note_seeds(self, first, last):
+        """
+        Notes an offered batch's numbers. Call only under the lock.
+
+        Batches already drained are dropped from the note, so it stays a
+        line or two however often a document is offered.
+        """
+        head = self.head(1)
+        front = int(head[0]['lc']) if head else first
+        ranges = [(a, b) for a, b in self._seed_ranges() if b >= front]
+        ranges.append((int(first), int(last)))
+        tmp = self.seeds_path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(''.join('%d %d\n' % r for r in ranges))
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, self.seeds_path)
+
+    def _note_older_seeds(self):
+        """
+        Notes a document offered by an older version. Call only under the lock.
+
+        Before issue #653 nothing was noted, so a document still draining
+        when this version is installed would go on counting in full, and
+        every change refused until it had gone - hours, for a large one. Such
+        a queue gives itself away: nothing but an offered document could take
+        it past the limit, since changes were refused at it and a batch that
+        would have gone past it was refused whole. So a queue past the limit
+        with no note at all has everything in it noted as offered, once -
+        the few changes of the user's own among it included, which errs on
+        the generous side by at most one full queue. Afterwards the note
+        exists, and this costs one stat.
+        """
+        if os.path.exists(self.seeds_path):
+            return
+        if self.count() <= MAX_PENDING:
+            return
+        head = self.head(1)
+        last, _ends_line = self._tail()
+        if head and last:
+            self._note_seeds(int(head[0]['lc']), last)
+
+    # -- changes refused (issue #653) ---------------------------------------
+
+    def refused(self):
+        """
+        The record of changes the full queue refused, or None.
+
+        :return: {'count': how many, 'since': when the first was refused,
+                 'last': when the latest was} - ISO times, local - or None
+                 when nothing was refused or the user has seen it.
+        """
+        try:
+            with open(self.refused_path, 'r', encoding='utf-8') as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(record, dict):
+            return None
+        try:
+            count = int(record.get('count', 0))
+        except (TypeError, ValueError):
+            return None
+        if count <= 0:
+            return None
+        return {'count': count, 'since': record.get('since'), 'last': record.get('last')}
+
+    def forget_refused(self, seen=None):
+        """
+        Discards the record, once the user has seen it.
+
+        :param seen: How many refused changes the user was shown. A record
+            that has grown since - more refused between drawing the notice
+            and the click - is kept, so those are shown in turn rather than
+            discarded unseen. None discards whatever is there.
+        :return: True if a record was discarded.
+        """
+        with locked(self.lock_path):
+            if seen is not None:
+                record = self.refused()
+                if record is None or record['count'] != int(seen):
+                    return False
+            try:
+                os.remove(self.refused_path)
+                return True
+            except OSError:
+                return False
+
+    def _note_refused(self, waiting):
+        """
+        Counts one refused change. Call only under the lock.
+
+        The first refusal since the queue last took a change is logged; the
+        rest of a run only raise the count, or the log would fill with
+        twenty thousand lines saying the same.
+        """
+        now = datetime.now().isoformat(timespec='seconds')
+        record = None
+        try:
+            with open(self.refused_path, 'r', encoding='utf-8') as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if not isinstance(record, dict):
+            record = {}
+        try:
+            count = int(record.get('count', 0))
+        except (TypeError, ValueError):
+            count = 0
+        if not record.get('open'):
+            sync_log.log('outbox.full', waiting=waiting, refused_before=count)
+        record = {'count': count + 1, 'since': record.get('since') or now,
+                  'last': now, 'open': True}
+        tmp = self.refused_path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(record, f)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, self.refused_path)
+
+    def _note_taken(self):
+        """
+        Marks the end of a run of refusals, when the queue takes a change
+        again. Call only under the lock. One stat when there is no record.
+        """
+        if not os.path.exists(self.refused_path):
+            return
+        try:
+            with open(self.refused_path, 'r', encoding='utf-8') as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            return
+        if not isinstance(record, dict) or not record.get('open'):
+            return
+        record['open'] = False
+        sync_log.log('outbox.room', refused=record.get('count'))
+        tmp = self.refused_path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(record, f)
+        os.replace(tmp, self.refused_path)
+
     # -- the counter -----------------------------------------------------
 
     def _read_highwater(self):
@@ -307,8 +549,13 @@ class Outbox:
         """
         Adds one operation to the queue and returns the number it was given.
 
+        A change refused because the queue is full is recorded first (see
+        refused()), so that whoever swallows the exception - TimeTracker's
+        _emit() does - does not swallow the only trace of it.
+
         :param op: One of the operation names the server accepts.
-        :raises OutboxFull: when the queue has grown implausibly long.
+        :raises OutboxFull: when the changes made here that are waiting have
+                    reached the limit. An offered document does not count.
         :raises LockTimeout: when another process holds the queue too long.
         """
         # The directory of the queue itself, not the configuration directory:
@@ -316,8 +563,13 @@ class Outbox:
         # path meant that path.
         os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
         with locked(self.lock_path):
-            waiting = self.count()
+            self._note_older_seeds()
+            waiting = self.user_count()
             if waiting >= MAX_PENDING:
+                try:
+                    self._note_refused(waiting)
+                except OSError:
+                    pass
                 raise OutboxFull(
                     "%d operations are waiting to be sent" % waiting)
 
@@ -345,6 +597,10 @@ class Outbox:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
+            try:
+                self._note_taken()
+            except OSError:
+                pass
         return next_lc
 
     def extend(self, operations, allow_overflow=False):
@@ -365,7 +621,10 @@ class Outbox:
                     the opposite - a single finite batch that then drains. A
                     long history could exceed the limit, and refusing it would
                     mean that machine's document is never offered at all,
-                    silently, with nothing anywhere to say why.
+                    silently, with nothing anywhere to say why. Such a batch
+                    is noted as one, and what is left of it is not counted
+                    against the limit afterwards either (issue #653): the
+                    changes made while it drains are what the limit is for.
         :return: The numbers handed out.
         :raises OutboxFull: when the queue would grow past the limit.
         """
@@ -374,7 +633,7 @@ class Outbox:
             return []
         os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
         with locked(self.lock_path):
-            if not allow_overflow and self.count() + len(operations) > MAX_PENDING:
+            if not allow_overflow and self.user_count() + len(operations) > MAX_PENDING:
                 raise OutboxFull(
                     "%d operations would exceed the queue limit" % len(operations))
 
@@ -391,6 +650,13 @@ class Outbox:
                 numbers.append(entry['lc'])
 
             self._write_highwater(numbers[-1])
+            if allow_overflow:
+                # Noted before the lines are written, under the same lock.
+                # Should the write fail, the note names numbers nobody has;
+                # until the queue has drained past them, the limit is that
+                # much more generous - the side to err on. The other order
+                # could leave a batch that counts against it.
+                self._note_seeds(numbers[0], numbers[-1])
             with open(self.path, 'a', encoding='utf-8') as f:
                 f.write(('\n' if newline_first else '') + '\n'.join(lines) + '\n')
             try:

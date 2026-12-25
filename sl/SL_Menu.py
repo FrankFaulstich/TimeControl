@@ -926,16 +926,39 @@ def render_header(title=None, subtitle=None):
             st.session_state.feedback = None # Clear after showing
 
 
+def _sync_moment(iso):
+    """'2026-12-25T10:15:00' as '2026-12-25 10:15'; anything else as it is."""
+    try:
+        return datetime.fromisoformat(str(iso)).strftime('%Y-%m-%d %H:%M')
+    except (TypeError, ValueError):
+        return str(iso or '?')
+
+
+def _forget_refused_cb(seen):
+    """
+    OK under the notice about changes the full queue refused: the user has
+    seen it - as many as it said, `seen`. A record that has grown since is
+    kept and shown again with its new count. Nothing is lost if the record
+    cannot be removed either: the notice is then shown again.
+    """
+    try:
+        st.session_state.tracker.op_outbox.forget_refused(seen)
+    except (LockTimeout, OSError, AttributeError):
+        pass
+
+
 def render_sync_notice():
     """
     Says something about synchronisation only when there is something to say.
 
     Working synchronisation is meant to be invisible; a permanent "last
     synced at" line on every screen would be noise that stops being read, and
-    would then be no use on the day it matters. So this shows two things and
-    nothing else: tracked time that was discarded, because that is a loss the
-    user did not ask for on this machine and would otherwise never learn
-    about, and a failure that only they can clear.
+    would then be no use on the day it matters. So this shows three things
+    and nothing else: tracked time that was discarded, because that is a loss
+    the user did not ask for on this machine and would otherwise never learn
+    about; changes that never left this machine because the queue of changes
+    waiting to be sent was full, a loss of the same kind (issue #653); and a
+    failure that only they can clear.
     """
     if not SYNC_AVAILABLE or st.session_state.tracker.op_outbox is None:
         return
@@ -959,6 +982,29 @@ def render_sync_notice():
         snapshot = sync_engine.status_summary()
     except Exception:
         return
+
+    # Changes the full queue refused (issue #653). The change itself was
+    # made and saved here, only the other machines never hear of it - and
+    # nothing sends it later, so the notice stays until the user has seen
+    # it: while the queue is still full as it is, afterwards with an OK.
+    refused = snapshot.get('refused')
+    if snapshot.get('queue_full'):
+        message = _("Changes are not being synchronised: the queue of changes "
+                    "waiting to be sent is full.")
+        if refused:
+            message += " " + _("{count} changes made since {since} were kept on "
+                               "this machine only.").format(
+                                   count=refused['count'], since=_sync_moment(refused['since']))
+        st.warning(message)
+    elif refused:
+        st.warning(_("{count} changes made between {since} and {last} were not "
+                     "synchronised, because the queue of changes waiting to be "
+                     "sent was full. They were kept on this machine only.").format(
+                         count=refused['count'], since=_sync_moment(refused['since']),
+                         last=_sync_moment(refused['last'])))
+        st.button(_("OK"), key="sync_refused_seen", on_click=_forget_refused_cb,
+                  args=(refused['count'],))
+
     if snapshot['state'] != 'failing':
         return
 
@@ -3901,6 +3947,9 @@ def view_settings():
             if snapshot['pending']:
                 st.caption(_("{count} changes are waiting to be sent.").format(
                     count=snapshot['pending']))
+            if snapshot.get('queue_full'):
+                st.caption(_("Changes are not being synchronised: the queue of changes "
+                             "waiting to be sent is full."))
             show_error = bool(snapshot['error']) and not rejected and not moved
             if show_error and snapshot['error'] == 'address_changed':
                 # The two addresses agree again - the setting was put back, or
