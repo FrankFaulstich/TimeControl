@@ -3367,3 +3367,6 @@ msgstr "Gilt für „Aufgabenplanung“ und die Liste der inaktiven Aufgaben. In
 
 msgid "List settings saved."
 msgstr "Einstellungen für Listen gespeichert."
+
+msgid "The change could not be saved: {error}"
+msgstr "Die Änderung konnte nicht gespeichert werden: {error}"

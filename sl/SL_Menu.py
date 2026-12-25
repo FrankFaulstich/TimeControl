@@ -144,6 +144,73 @@ def local_css(file_name):
         with open(file_path, 'r', encoding='utf-8') as f:
             st.markdown(f'<style>{f.read()}</style>', unsafe_allow_html=True)
 
+def _css_string(text):
+    """A CSS string literal that shows the text as it is, for `content:`."""
+    return '"' + text.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ') + '"'
+
+
+def _row_tooltip_css():
+    """
+    The tooltips of the buttons on the rows of Today's Tasks and Task
+    Planning, as CSS (issue #649).
+
+    They used to be help= on each button. Streamlit 1.55 draws a button with
+    help= twice - once inside the tooltip's target, once as a hidden copy -
+    which made it 16 elements in the page rather than 7, on every row: a
+    long list's rows came to some 90 elements each, 55 without. The text is
+    the same on every row of a kind, so one rule here serves them all and
+    adds nothing to the page. The bubble looks like the one of the priority
+    field below, but comes up after a moment, as Streamlit's own tooltips
+    do, so that moving the mouse along a row does not flash one bubble
+    after another.
+
+    On the button's own container, not the button: a disabled button still
+    says what it would do.
+    """
+    tooltips = (
+        ('start_today_task', _("Start work on task")),
+        ('edit_today_task', _("Edit Task")),
+        ('done_today_task', _("Done")),
+        ('start_task_planning', _("Start work on task")),
+        ('edit_task_planning', _("Edit Task")),
+        ('today_task_planning', _("Today")),
+        ('done_task_planning', _("Done")),
+    )
+    hosts = ",\n".join(f'[class*="st-key-{prefix}"]' for prefix, _text in tooltips)
+    bubbles = ",\n".join(f'[class*="st-key-{prefix}"]:hover::after' for prefix, _text in tooltips)
+    texts = "\n".join(f'[class*="st-key-{prefix}"]:hover::after {{ content: {_css_string(text)}; }}'
+                      for prefix, text in tooltips)
+    return f"""
+        {hosts} {{
+            position: relative !important;
+        }}
+        {bubbles} {{
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            margin-bottom: 4px;
+            background: rgba(0, 0, 0, 0.75);
+            color: #fff;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: "Source Sans", sans-serif;
+            font-size: 0.75rem;
+            font-weight: 400;
+            line-height: 1.4;
+            white-space: nowrap;
+            z-index: 1000;
+            pointer-events: none;
+            animation: tc-row-tooltip 0.1s ease-in 0.4s both;
+        }}
+        @keyframes tc-row-tooltip {{
+            from {{ opacity: 0; }}
+            to {{ opacity: 1; }}
+        }}
+        {texts}
+    """
+
+
 def render_icon_button_css():
     """
     Keeps icon-only action buttons visually consistent across all Streamlit views.
@@ -240,29 +307,6 @@ def render_icon_button_css():
             margin-top: 1rem !important;
         }}
 
-        [data-testid="column"]:has([class*="st-key-toolbar_"]),
-        [data-testid="column"]:has([class*="st-key-main_done_button"]),
-        [data-testid="column"]:has([class*="st-key-main_edit_button"]),
-        [data-testid="column"]:has([class*="st-key-start_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-edit_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-today_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-done_task_planning"]),
-        [data-testid="column"]:has([class*="st-key-start_today_task"]),
-        [data-testid="column"]:has([class*="st-key-edit_today_task"]),
-        [data-testid="column"]:has([class*="st-key-done_today_task"]),
-        [data-testid="column"]:has([class*="st-key-del_email_"]),
-        [data-testid="column"]:has([class*="st-key-clear_email_due_date_"]),
-        [data-testid="column"]:has([class*="st-key-edit_clear_due_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-edit_clear_start_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-new_clear_due_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-new_clear_start_date_btn"]),
-        [data-testid="column"]:has([class*="st-key-close_inactive_"]) {{
-            flex: 0 0 44px !important;
-            width: 44px !important;
-            min-width: 44px !important;
-            max-width: 44px !important;
-        }}
-
         [class*="st-key-toolbar_"],
         [class*="st-key-main_done_button"],
         [class*="st-key-main_edit_button"],
@@ -352,7 +396,7 @@ def render_icon_button_css():
             position: relative !important;
         }}
         [class*="st-key-today_priority_"] [data-testid="stNumberInput"]:hover::after {{
-            content: "{_("Priority")}";
+            content: {_css_string(_("Priority") + " – " + _("0 (lowest) to 9 (highest)"))};
             position: absolute;
             bottom: 100%;
             left: 50%;
@@ -379,6 +423,8 @@ def render_icon_button_css():
         [class*="st-key-today_view_work_divider"] hr {{
             margin: -8px 0 9px 0 !important;
         }}
+
+        {_row_tooltip_css()}
         </style>
     """, unsafe_allow_html=True)
 
@@ -398,8 +444,9 @@ else:
     # so changes made by another process sharing the same data file - the
     # SOAP server, or the optional MCP server - show up here too, without
     # needing to restart the whole GUI session. The file is only
-    # read again when it has changed since this session last read or wrote
-    # it (issue #640, see TimeTracker.is_current()). _save_data() writes
+    # read again when it may have changed since this session last read or
+    # wrote it (issue #640, see TimeTracker.is_current()), and only taken in
+    # again when it says something else (issue #650). _save_data() writes
     # atomically (temp file + os.replace), but this stays wrapped as a
     # defensive fallback: if the reload ever lands on an unreadable file
     # (e.g. a transient OS/antivirus lock), keep the previously loaded data
@@ -512,11 +559,127 @@ def navigate_to(menu_name):
     """
     Updates the session state to navigate to a different menu view.
 
+    It ends the run with st.rerun(), so a click handled this way costs two
+    runs: the one that acts on it and the one that draws the result. The
+    frequent clicks use nav_cb() and the other callbacks below instead.
+
     :param menu_name: The key of the menu to navigate to (must exist in menu_map).
     """
     st.session_state.menu = menu_name
     st.rerun()
-    
+
+
+# Callbacks for the frequent clicks (issue #648).
+#
+# A button that acts on `if st.button(...)` costs two runs of the whole
+# script: the first does the work and ends with st.rerun() or navigate_to(),
+# and only the second draws the result. Given as on_click, the work is done
+# before the one run that draws it.
+#
+# Four things follow from that:
+#
+# - A callback runs before the top of the script, so before reload_data()
+#   and before synchronisation applies what has arrived. That is safe for
+#   what changes the document: every such method of TimeTracker is
+#   @_exclusive, and reads the file itself first if it has changed.
+# - st.rerun() does nothing in a callback, so none of these call it, nor
+#   navigate_to().
+# - An exception in a callback takes the place of the whole page. The ones
+#   that write catch what a write can raise and say so in the feedback line.
+# - The clicked button is still pressed in the run that follows, for every
+#   widget with the same id - and without a key, the id is made of the label
+#   and the options. A screen reached this way with a button that looks the
+#   same and acts on `if st.button(...)` would act on the click as well: a
+#   Back button leading to another screen's Back button, say, would be
+#   passed straight through it. No screen has such a button now, but so that
+#   none can, every button given one of these callbacks has a key of its own.
+
+def nav_cb(menu, **context):
+    """
+    navigate_to() for on_click: sets the menu, and the context entries given,
+    without a run of its own.
+
+    :param menu: The key of the menu to show (must exist in menu_map).
+    :param context: Entries to set in st.session_state.context; the others
+        are kept.
+    """
+    st.session_state.setdefault('context', {}).update(context)
+    st.session_state.menu = menu
+
+
+def nav_fresh_cb(menu):
+    """
+    nav_cb() with an empty context, for the Cancel buttons that used to
+    clear it before leaving.
+
+    :param menu: The key of the menu to show.
+    """
+    st.session_state.context = {}
+    st.session_state.menu = menu
+
+
+def _report_unsaved(error):
+    """The feedback line for a change a callback could not save."""
+    set_feedback(_("The change could not be saved: {error}").format(error=error), 'error')
+
+
+def _start_work_cb(main_project_name, task_id):
+    """▶ on a task row: starts work on it."""
+    try:
+        st.session_state.tracker.start_work(main_project_name, task_id=task_id)
+    except (LockTimeout, OSError) as error:
+        _report_unsaved(error)
+
+
+def _mark_done_cb(main_project_name, task_name, task_id):
+    """
+    ✓ on a task row or on the current work: marks the task done.
+
+    Recurrence is left to the task as the file holds it at the moment of
+    the click. The buttons used to pass on what the row was drawn with, and
+    a value changed in between - by another process, or by synchronisation -
+    would have been written back over the new one.
+    """
+    try:
+        st.session_state.tracker.update_task(
+            main_project_name, task_name, status='done', task_id=task_id)
+    except (LockTimeout, OSError) as error:
+        _report_unsaved(error)
+
+
+def _stop_work_cb():
+    """■ in the toolbar: stops the work running."""
+    try:
+        if st.session_state.tracker.stop_work():
+            set_feedback(_("Work session stopped successfully."))
+        else:
+            set_feedback(_("No active work session to stop."), 'info')
+    except (LockTimeout, OSError) as error:
+        _report_unsaved(error)
+
+
+def _daily_report_cb(return_to):
+    """The toolbar's "Daily Report (Today)": the report, and the screen showing it."""
+    report = st.session_state.tracker.generate_daily_report()
+    nav_cb('view_report', return_to=return_to, report=report)
+
+
+def _cancel_task_form_cb(kind, menu):
+    """Cancel on a task form: forgets what it held, then leaves."""
+    close_task_form(kind)
+    st.session_state.menu = menu
+
+
+def _leave_email_cb(menu):
+    """
+    Back from the e-mail assignment: the mails are fetched again on the
+    next visit.
+    """
+    st.session_state.pop('email_fetched', None)
+    st.session_state.pop('email_task_total', None)
+    st.session_state.menu = menu
+
+
 def _readable(text):
     """
     Text as Streamlit can send it to the page: half of a UTF-16 pair on its
@@ -1155,133 +1318,72 @@ def render_toolbar(return_to):
     """
     current_work = st.session_state.tracker.get_current_work()
 
+    def go(label, menu, **options):
+        """
+        A button that opens another screen, which returns here afterwards.
+        A callback, so that the click costs one run rather than two (issue
+        #648); every one has a key, for the reason given above nav_cb().
+        """
+        st.button(label, on_click=nav_cb, args=(menu,), kwargs={'return_to': return_to}, **options)
+
     # "Show current work" is not here any more: it sits behind the box that
     # says what the current work is, in the today view, where what it opens
     # is what the reader is already looking at.
     t_col_new, t_col_mgmt, t_col_email, t_col_start, t_col_stop, t_col_report, t_col_settings, _col = st.columns([1, 1, 1, 1, 1, 1, 1, 5])
     with t_col_new:
         with st.popover("+", help=_("New"), key="toolbar_new_popover"):
-            if st.button(_("New Project"), use_container_width=True):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('add_main_project')
-            if st.button(_("New Task"), use_container_width=True):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('add_task')
+            go(_("New Project"), 'add_main_project', use_container_width=True, key="pop_new_proj")
+            go(_("New Task"), 'add_task', use_container_width=True, key="pop_new_task")
 
     with t_col_mgmt:
         with st.popover("☷", help=_("Project & Task Management"), key="toolbar_mgmt_popover"):
             with st.expander(_("Main Project Management"), expanded=False):
-                if st.button(_("Add Project"), use_container_width=True, key="pop_mgmt_add_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('add_main_project')
-                if st.button(_("List Projects"), use_container_width=True, key="pop_mgmt_list_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('list_main_projects')
-                if st.button(_("Rename Project"), use_container_width=True, key="pop_mgmt_rename_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('rename_main_project')
-                if st.button(_("Close Project"), use_container_width=True, key="pop_mgmt_close_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('close_main_project')
-                if st.button(_("Re-open Project"), use_container_width=True, key="pop_mgmt_reopen_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('reopen_main_project')
-                if st.button(_("Delete Project"), use_container_width=True, key="pop_mgmt_del_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('delete_main_project')
-                if st.button(_("List Inactive Projects"), use_container_width=True, key="pop_mgmt_list_inact_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('list_inactive_main')
-                if st.button(_("Demote Project to Task"), use_container_width=True, key="pop_mgmt_demote_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('demote_main_project')
-                if st.button(_("List Completed Projects"), use_container_width=True, key="pop_mgmt_list_comp_proj"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('list_completed_main')
+                go(_("Add Project"), 'add_main_project', use_container_width=True, key="pop_mgmt_add_proj")
+                go(_("List Projects"), 'list_main_projects', use_container_width=True, key="pop_mgmt_list_proj")
+                go(_("Rename Project"), 'rename_main_project', use_container_width=True, key="pop_mgmt_rename_proj")
+                go(_("Close Project"), 'close_main_project', use_container_width=True, key="pop_mgmt_close_proj")
+                go(_("Re-open Project"), 'reopen_main_project', use_container_width=True, key="pop_mgmt_reopen_proj")
+                go(_("Delete Project"), 'delete_main_project', use_container_width=True, key="pop_mgmt_del_proj")
+                go(_("List Inactive Projects"), 'list_inactive_main', use_container_width=True, key="pop_mgmt_list_inact_proj")
+                go(_("Demote Project to Task"), 'demote_main_project', use_container_width=True, key="pop_mgmt_demote_proj")
+                go(_("List Completed Projects"), 'list_completed_main', use_container_width=True, key="pop_mgmt_list_comp_proj")
 
             with st.expander(_("Task Management"), expanded=False):
-                if st.button(_("Add Task"), use_container_width=True, key="pop_t_mgmt_add"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('add_task')
-                if st.button(_("List Tasks"), use_container_width=True, key="pop_t_mgmt_list"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('list_tasks')
-                if st.button(_("Rename Task"), use_container_width=True, key="pop_t_mgmt_rename"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('rename_task')
-                if st.button(_("Close Task"), use_container_width=True, key="pop_t_mgmt_close"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('close_task')
-                if st.button(_("Re-open Task"), use_container_width=True, key="pop_t_mgmt_reopen"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('reopen_task')
-                if st.button(_("Delete Task"), use_container_width=True, key="pop_t_mgmt_del"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('delete_task')
-                if st.button(_("Move Task"), use_container_width=True, key="pop_t_mgmt_move"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('move_task')
-                if st.button(_("List Inactive Tasks"), use_container_width=True, key="pop_t_mgmt_list_inact"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('list_inactive_tasks')
-                if st.button(_("List All Closed Tasks"), use_container_width=True, key="pop_t_mgmt_list_closed"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('list_closed_tasks')
-                if st.button(_("Edit Task"), use_container_width=True, key="pop_task_mgmt_edit_task"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('edit_task')
-                if st.button(_("Delete All Closed Tasks"), use_container_width=True, key="pop_t_mgmt_del_all"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('delete_all_closed_tasks')
-                if st.button(_("Promote Task to Project"), use_container_width=True, key="pop_t_mgmt_promote"):
-                    st.session_state.context['return_to'] = return_to
-                    navigate_to('promote_task_to_project')
+                go(_("Add Task"), 'add_task', use_container_width=True, key="pop_t_mgmt_add")
+                go(_("List Tasks"), 'list_tasks', use_container_width=True, key="pop_t_mgmt_list")
+                go(_("Rename Task"), 'rename_task', use_container_width=True, key="pop_t_mgmt_rename")
+                go(_("Close Task"), 'close_task', use_container_width=True, key="pop_t_mgmt_close")
+                go(_("Re-open Task"), 'reopen_task', use_container_width=True, key="pop_t_mgmt_reopen")
+                go(_("Delete Task"), 'delete_task', use_container_width=True, key="pop_t_mgmt_del")
+                go(_("Move Task"), 'move_task', use_container_width=True, key="pop_t_mgmt_move")
+                go(_("List Inactive Tasks"), 'list_inactive_tasks', use_container_width=True, key="pop_t_mgmt_list_inact")
+                go(_("List All Closed Tasks"), 'list_closed_tasks', use_container_width=True, key="pop_t_mgmt_list_closed")
+                go(_("Edit Task"), 'edit_task', use_container_width=True, key="pop_task_mgmt_edit_task")
+                go(_("Delete All Closed Tasks"), 'delete_all_closed_tasks', use_container_width=True, key="pop_t_mgmt_del_all")
+                go(_("Promote Task to Project"), 'promote_task_to_project', use_container_width=True, key="pop_t_mgmt_promote")
 
     with t_col_email:
-        if st.button("@", help=_("E-Mail Task Assignment"), key="toolbar_email_btn"):
-            st.session_state.context['return_to'] = return_to
-            navigate_to('email_assignment')
+        go("@", 'email_assignment', help=_("E-Mail Task Assignment"), key="toolbar_email_btn")
 
     with t_col_start:
-        if st.button("▶", help=_("Start work on task"), key="toolbar_start_btn"):
-            st.session_state.context['return_to'] = return_to
-            navigate_to('start_work')
+        go("▶", 'start_work', help=_("Start work on task"), key="toolbar_start_btn")
 
     with t_col_stop:
-        if st.button("■", help=_("Stop current work"), key="toolbar_stop_btn", disabled=not current_work):
-            if st.session_state.tracker.stop_work():
-                set_feedback(_("Work session stopped successfully."))
-            else:
-                set_feedback(_("No active work session to stop."), 'info')
-            st.rerun()
+        st.button("■", help=_("Stop current work"), key="toolbar_stop_btn", disabled=not current_work,
+                  on_click=_stop_work_cb)
 
     with t_col_report:
         with st.popover("▥", help=_("Reporting"), key="toolbar_report_popover"):
-            if st.button(_("Daily Report (Today)"), use_container_width=True, key="pop_report_today"):
-                report = st.session_state.tracker.generate_daily_report()
-                st.session_state.context['return_to'] = return_to
-                st.session_state.context['report'] = report
-                navigate_to('view_report')
-            if st.button(_("Daily Report (Specific Day)"), use_container_width=True, key="pop_report_spec"):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('report_specific_day')
-            if st.button(_("Date Range Report"), use_container_width=True, key="pop_report_range"):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('report_date_range')
-            if st.button(_("Detailed Task Report"), use_container_width=True, key="pop_report_det_task"):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('report_detailed_task')
-            if st.button(_("Detailed Project Report"), use_container_width=True, key="pop_report_det_proj"):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('report_detailed_main')
-            if st.button(_("Detailed Daily Report"), use_container_width=True, key="pop_report_det_daily"):
-                st.session_state.context['return_to'] = return_to
-                navigate_to('report_detailed_daily')
+            st.button(_("Daily Report (Today)"), use_container_width=True, key="pop_report_today",
+                      on_click=_daily_report_cb, args=(return_to,))
+            go(_("Daily Report (Specific Day)"), 'report_specific_day', use_container_width=True, key="pop_report_spec")
+            go(_("Date Range Report"), 'report_date_range', use_container_width=True, key="pop_report_range")
+            go(_("Detailed Task Report"), 'report_detailed_task', use_container_width=True, key="pop_report_det_task")
+            go(_("Detailed Project Report"), 'report_detailed_main', use_container_width=True, key="pop_report_det_proj")
+            go(_("Detailed Daily Report"), 'report_detailed_daily', use_container_width=True, key="pop_report_det_daily")
 
     with t_col_settings:
-        if st.button("⚙", help=_("Settings"), key="toolbar_settings_btn"):
-            st.session_state.context['return_to'] = return_to
-            navigate_to('settings')
+        go("⚙", 'settings', help=_("Settings"), key="toolbar_settings_btn")
 
 # The two halves of the working day, shown as tabs rather than as separate
 # screens. Both keep their own menu key: a great deal of the app navigates
@@ -1495,22 +1597,22 @@ def _task_planning_body():
                             if is_active: display_name = f"**{display_name}**"
                             today_info = " ⭐" if task.get('today') else ""
                             recurring_info = " ↻" if task.get('recurring') else ""
-                            priority_info = f" 🔺{task.get('priority', 0)}" if task.get('priority', 0) > 0 else ""
+                            priority_info = _priority_mark(task)
                             marker = task_marker(is_active, is_done)
                             st.markdown(f"{marker}**{task['main_project_name']}**: {display_name}{today_info}{recurring_info}{priority_info}")
                         with col_start_btn:
-                            if st.button("▶", key=f"start_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Start work on task"), disabled=is_active or task.get('status') == 'done'):
+                            if st.button("▶", key=f"start_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=is_active or task.get('status') == 'done'):
                                 st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
                                 st.rerun()
                         with col_edit_btn:
-                            if st.button("✎", key=f"edit_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Edit Task")):
+                            if st.button("✎", key=f"edit_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}"):
                                 st.session_state.context['selected_main'] = task['main_project_name']
                                 st.session_state.context['selected_task'] = task['task_name']
                                 st.session_state.context['selected_task_id'] = task.get('id')
                                 st.session_state.context['return_to'] = 'task_planning'
                                 navigate_to('edit_task_form')
                         with col_today_btn:
-                            if st.button("★", key=f"today_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Today"), disabled=task.get('today', False)):
+                            if st.button("★", key=f"today_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=task.get('today', False)):
                                 # The same call as the grouped list's star
                                 # below, so that both follow one rule. This
                                 # list holds no overdue task - its tasks are
@@ -1520,7 +1622,7 @@ def _task_planning_body():
                                     task['main_project_name'], task['task_name'], task_id=task.get('id'))
                                 st.rerun()
                         with col_done_btn:
-                            if st.button("✓", key=f"done_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Done"), disabled=is_done):
+                            if st.button("✓", key=f"done_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=is_done):
                                 st.session_state.tracker.update_task(
                                     task['main_project_name'],
                                     task['task_name'],
@@ -1616,22 +1718,22 @@ def _task_planning_body():
                                 due_info = f" ({_('Due')}: {task['due_date']})" if task.get('due_date') else ""
                                 today_info = " ⭐" if task.get('today') else ""
                                 recurring_info = " ↻" if task.get('recurring') else ""
-                                priority_info = f" 🔺{task.get('priority', 0)}" if task.get('priority', 0) > 0 else ""
+                                priority_info = _priority_mark(task)
                                 marker = task_marker(is_active, is_done)
                                 st.markdown(f"{marker}{display_name}{due_info}{today_info}{recurring_info}{priority_info}")
                             with col_start_btn:
-                                if st.button("▶", key=f"start_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Start work on task"), disabled=is_active or status == 'done'):
+                                if st.button("▶", key=f"start_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=is_active or status == 'done'):
                                     st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
                                     st.rerun()
                             with col_edit_btn:
-                                if st.button("✎", key=f"edit_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Edit Task")):
+                                if st.button("✎", key=f"edit_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}"):
                                     st.session_state.context['selected_main'] = task['main_project_name']
                                     st.session_state.context['selected_task'] = task['task_name']
                                     st.session_state.context['selected_task_id'] = task.get('id')
                                     st.session_state.context['return_to'] = 'task_planning'
                                     navigate_to('edit_task_form')
                             with col_today_btn:
-                                if st.button("★", key=f"today_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Today"), disabled=task.get('today', False)):
+                                if st.button("★", key=f"today_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=task.get('today', False)):
                                     # An overdue open task - the Overdue
                                     # filter lists them, and so does All - is
                                     # made due today as well, or the sweep
@@ -1643,7 +1745,7 @@ def _task_planning_body():
                                         task['main_project_name'], task['task_name'], task_id=task.get('id'))
                                     st.rerun()
                             with col_done_btn:
-                                if st.button("✓", key=f"done_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", help=_("Done"), disabled=is_done):
+                                if st.button("✓", key=f"done_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=is_done):
                                     st.session_state.tracker.update_task(
                                         task['main_project_name'],
                                         task['task_name'],
@@ -2358,21 +2460,32 @@ def collapse_groups_setting(config):
     Whether the project groups of a long list start collapsed, and above how
     many tasks a list is long, as config.json has them (issue #645).
 
-    Off unless config.json says true in so many words. A number that is not
-    a whole number from 0 to COLLAPSE_GROUPS_ABOVE_MAX is taken as
-    COLLAPSE_GROUPS_ABOVE - the settings' number field could not show it.
+    On when config.json leaves the setting out, or its switch (issue #649):
+    a long list draws a row of widgets for every task in an open group, and
+    at the large test size the today list took 0.8 s for each click with
+    all groups open, 0.3 s with them closed. Anything given for the switch
+    other than true is off - a configuration that says false keeps the
+    groups open, and so does one that says something else. So does a
+    setting that is not a dictionary, null included: only a setting left
+    out is taken as on.
+
+    A number that is not a whole number from 0 to COLLAPSE_GROUPS_ABOVE_MAX
+    is taken as COLLAPSE_GROUPS_ABOVE - the settings' number field could not
+    show it.
 
     :param config: The configuration dictionary.
     :return: (enabled, above).
     """
-    setting = config.get('collapse_groups')
+    if 'collapse_groups' not in config:
+        return True, COLLAPSE_GROUPS_ABOVE
+    setting = config['collapse_groups']
     if not isinstance(setting, dict):
         return False, COLLAPSE_GROUPS_ABOVE
     above = setting.get('above', COLLAPSE_GROUPS_ABOVE)
     if (isinstance(above, bool) or not isinstance(above, int)
             or not 0 <= above <= COLLAPSE_GROUPS_ABOVE_MAX):
         above = COLLAPSE_GROUPS_ABOVE
-    return setting.get('enabled') is True, above
+    return setting.get('enabled', True) is True, above
 
 
 def _default_group_states(groups, current_work):
@@ -2595,67 +2708,90 @@ def render_show_more(name, shown, total):
               use_container_width=True)
 
 
+def _shown_priority(task):
+    """
+    A task's priority as the lists show it: a whole number from 0 to 9, as
+    the edit form takes it. A writer that does not check may have stored
+    something else, or None - which broke every list it was in (issue #651).
+    """
+    return _whole(task.get('priority'), 0, 0, 9)
+
+
+def _priority_mark(task):
+    """The 🔺 after a task's name in the lists, or nothing for priority 0."""
+    priority = _shown_priority(task)
+    return f" 🔺{priority}" if priority > 0 else ""
+
+
 def _today_priority_key(task, t_idx):
     """
-    The key of a today-view row's priority field, built in one place for
-    the field and for _keep_priorities_typed_into_closed_groups().
+    The key of a today-view row's priority field.
 
     The project name's length comes first, so that no other project and
     task name can add up to the same key where they meet at an
     underscore: 'a' with task 'b_c' and 'a_b' with task 'c' would both be
-    a_b_c without it. The rescue reads the keys of rows it never built,
-    and a key shared with another project's field would hand it that
-    field's value to store.
+    a_b_c without it, and two fields with one key in one run are an error
+    that takes the whole list with it.
     """
     project = task['main_project_name']
     return f"today_priority_{len(project)}_{project}_{task['task_name']}_{t_idx}"
 
 
-def _save_today_priority(task, priority):
-    """Stores a priority entered in a today-view row's priority field."""
-    st.session_state.tracker.update_task(
-        task['main_project_name'],
-        task['task_name'],
-        recurring=task.get('recurring'),
-        frequency=task.get('frequency'),
-        userdefined_days=task.get('userdefined_days'),
-        priority=priority,
-        task_id=task.get('id'),
-    )
-
-
-def _keep_priorities_typed_into_closed_groups(groups, states, mirror):
+def _today_priority_cb(widget_key, project, task_name, task_id):
     """
-    Stores a priority that reaches the server in the run that closes its
-    group (issue #644).
+    Stores what the user set in a today-view row's priority field, as the
+    field's on_change callback (issue #651).
 
-    A priority field hands in its value when it loses focus - which a click
-    on the group's header makes it do - or straight from its +/- buttons. If
-    that run and the click's are one, because the click came while the run
-    was still on its way or a tap sent both at once, the group is closed by
-    the time its rows would be built, and its fields are never built with
-    them. For that one run the value is still in session state under the
-    field's key, so it is taken from there; in any later run a row that was
-    not built has nothing there, and nothing is stored.
+    The field used to be compared with the stored priority on every run, and
+    whatever differed was saved. But a keyed number_input ignores value=
+    once it exists, so a priority changed elsewhere - by the MCP, REST or
+    SOAP server, or another machine through sync - left the field holding
+    the old one, and the next run saved that back and sent it on as a
+    change. Now the field is seeded with follow_stored_value(), and only a
+    change the user made is stored: Streamlit calls this only for a value
+    the browser sends that differs from what the field last held. One case
+    is left, and it is narrow: a browser that has not yet drawn the run in
+    which a change from elsewhere arrived still holds the old value, and a
+    click in those few milliseconds sends it along. Telling that apart from
+    a user who sets the old value again on purpose - undoing the change
+    with the - button - is not possible here, and swallowing the second
+    would be worse than the first.
 
-    So only the groups that are closed now but were open when last drawn
-    are looked through. This is called before any group is drawn, so the
-    mirror still holds the state each group was last drawn with, and a
-    group whose fields were built was drawn open.
+    Streamlit calls it before the run, with what the field was registered
+    with in the run that drew it. So a value that arrives in the run that
+    closes its group, whose fields that run does not build, is stored all
+    the same (issue #644), and so is one whose row has moved since.
 
-    :param groups: The today view's tasks, by project name, in the order
-        they are drawn in.
-    :param states: Each group's state, from _settle_group_states().
-    :param mirror: The tab's dict of remembered states, not yet updated
-        by this run.
+    Only the priority, and the task by its id: what the row was drawn with
+    may be out of date by now, and update_task() reads the file again
+    under the lock. The user's value wins over one that came from elsewhere
+    in the same moment - it is the one somebody just chose, open group or
+    closing one. A task moved to another project or deleted since is not
+    found, and nothing is stored; nor is anything when the file cannot be
+    written, which is reported as for the row's buttons.
+
+    Whatever happened, the field is seeded again from the document at the
+    next run: after a failure it goes back to the stored priority rather
+    than show a value that is not saved, and after a save its key may by
+    then be another task's - two tasks of one name in one project that
+    swap places as the list is sorted by priority - which must not show
+    this one's value.
+
+    :param widget_key: The field's key, from _today_priority_key().
+    :param project: The task's project when the row was drawn.
+    :param task_name: The task's name when the row was drawn.
+    :param task_id: The task's id, which survives a rename.
     """
-    for name, sub_tasks in groups.items():
-        if states[name] or not mirror.get(name, True):
-            continue
-        for t_idx, task in enumerate(sub_tasks):
-            typed = st.session_state.get(_today_priority_key(task, t_idx))
-            if typed is not None and typed != task.get('priority', 0):
-                _save_today_priority(task, typed)
+    value = st.session_state.get(widget_key)
+    if value is None:
+        return
+    try:
+        st.session_state.tracker.update_task(
+            project, task_name, priority=int(value), task_id=task_id)
+    except (LockTimeout, OSError) as error:
+        _report_unsaved(error)
+    # Forgotten, so that follow_stored_value() seeds the field anew.
+    st.session_state.pop(widget_key + '__seen', None)
 
 
 def _today_tasks_body():
@@ -2738,34 +2874,28 @@ def _today_tasks_body():
                 st.markdown("", help=_("{done} of {total} tasks done").format(
                     done=done, total=total))
 
+    # As on the task rows below, callbacks (issue #648). Without a running
+    # session the first two are disabled, and there is nothing to act on.
+    current_project = current_work['main_project_name'] if current_work else None
+    current_name = current_work['task_name'] if current_work else None
     with col_done:
-        if st.button("✓", help=_("Done"), disabled=not current_work or is_done, key="main_done_button"):
-            st.session_state.tracker.update_task(
-                current_work['main_project_name'],
-                current_work['task_name'],
-                status='done',
-                recurring=task_details.get('recurring'),
-                frequency=task_details.get('frequency'),
-                userdefined_days=task_details.get('userdefined_days'),
-                task_id=task_details.get('id'),
-            )
-            st.rerun()
+        st.button("✓", help=_("Done"), disabled=not current_work or is_done, key="main_done_button",
+                  on_click=_mark_done_cb, args=(current_project, current_name, task_details.get('id')))
 
     with col_edit:
-        if st.button("✎", help=_("Edit current task"), disabled=not current_work, key="main_edit_button"):
-            st.session_state.context['selected_main'] = current_work['main_project_name']
-            st.session_state.context['selected_task'] = current_work['task_name']
-            st.session_state.context['selected_task_id'] = task_details.get('id')
-            st.session_state.context['return_to'] = 'today_view'
-            navigate_to('edit_task_form')
+        st.button("✎", help=_("Edit current task"), disabled=not current_work, key="main_edit_button",
+                  on_click=nav_cb, args=('edit_task_form',),
+                  kwargs={'selected_main': current_project,
+                          'selected_task': current_name,
+                          'selected_task_id': task_details.get('id'),
+                          'return_to': 'today_view'})
 
     with col_show:
         # Moved here from the toolbar. Deliberately not disabled without a
         # running session, as it was not in the toolbar either: what it opens
         # says there is none, which is an answer to the question.
-        if st.button("i", help=_("Show current work"), key="main_info_button"):
-            st.session_state.context['return_to'] = 'today_view'
-            navigate_to('show_current_work')
+        st.button("i", help=_("Show current work"), key="main_info_button",
+                  on_click=nav_cb, args=('show_current_work',), kwargs={'return_to': 'today_view'})
 
     with st.container(key="today_view_work_divider"):
         st.divider()
@@ -2841,9 +2971,8 @@ def _today_tasks_body():
         # about). The callback given here notes the state the user clicked
         # (issue #645), which the group keeps from then on; the others take
         # their default at the start of each visit. The state each group was
-        # drawn with is mirrored into a plain session-state dict, for the
-        # priority rescue below and for when Streamlit drops an expander's
-        # key in the middle of a visit. How the state is handed back to the
+        # drawn with is mirrored into a plain session-state dict, for when
+        # Streamlit drops an expander's key in the middle of a visit. How the state is handed back to the
         # expander, and why for all groups before any is drawn, is explained
         # in _settle_group_states() (issues #644 and #645).
         if "today_view_expanded_projects" not in st.session_state:
@@ -2856,9 +2985,6 @@ def _today_tasks_body():
             st.session_state.today_view_group_choices,
             _default_group_states(today_tasks_grouped, current_work),
             groups_drawn)
-        _keep_priorities_typed_into_closed_groups(
-            today_tasks_grouped, group_states, st.session_state.today_view_expanded_projects)
-
         for main_proj_name, sub_tasks in today_tasks_grouped.items(): # Grouped by main project
             expander_key = expander_prefix + main_proj_name
             is_expanded = group_states[main_proj_name]
@@ -2866,16 +2992,16 @@ def _today_tasks_body():
                              on_change=_note_group_choice,
                              args=("today_view_group_choices", main_proj_name, expander_key)):
                 # The mirror is updated in a `finally` because the run can
-                # end inside this group: a row's st.rerun() or navigate_to()
-                # raises to unwind the script, and so does a newer click
-                # that interrupts the run while it is still drawing the
-                # rows. It has to hold the state each group was drawn with
-                # all the same, for its two readers: _settle_group_states(),
-                # which falls back to it when Streamlit drops this
-                # expander's key later in the visit, and the priority
-                # rescue above, which tells by it which groups were open.
-                # A state the user clicked does not depend on it - that is
-                # in today_view_group_choices before the run (issue #645).
+                # end inside this group: a newer click that interrupts the
+                # run while it is still drawing the rows raises to unwind
+                # the script. (The row's widgets have callbacks - the
+                # buttons since issue #648, the priority since #651 - and
+                # end no run themselves.) It has to hold the state each
+                # group was drawn with all the same, for
+                # _settle_group_states(), which falls back to it when
+                # Streamlit drops this expander's key later in the visit. A
+                # state the user clicked does not depend on it - that is in
+                # today_view_group_choices before the run (issue #645).
                 try:
                     # The rows of a closed group are not built at all. The
                     # expander would only hide them - every widget, some 94
@@ -2896,49 +3022,50 @@ def _today_tasks_body():
                             if is_active: display_name = f"**{display_name}**"
                             due_info = f" ({_('Due')}: {task['due_date']})" if task.get('due_date') else ""
                             recurring_info = " ↻" if task.get('recurring') else ""
-                            priority_info = f" 🔺{task.get('priority', 0)}" if task.get('priority', 0) > 0 else ""
+                            priority_info = _priority_mark(task)
                             marker = task_marker(is_active, is_done)
                             st.markdown(f"{marker}{display_name}{due_info}{recurring_info}{priority_info}")
                         with col_priority:
-                            new_priority = st.number_input(
-                                _("Priority"), min_value=0, max_value=9,
-                                value=task.get('priority', 0), step=1,
-                                key=_today_priority_key(task, t_idx),
-                                label_visibility="collapsed", help=_("0 (lowest) to 9 (highest)"),
+                            # Seeded from the document rather than given
+                            # value=, which a keyed field ignores once it
+                            # exists, and stored only when the user changes
+                            # it (issue #651). Clamped as the edit form
+                            # does: a writer that does not check could have
+                            # stored something outside 0-9, or nothing.
+                            priority_key = _today_priority_key(task, t_idx)
+                            follow_stored_value(priority_key, _shown_priority(task))
+                            st.number_input(
+                                _("Priority"), min_value=0, max_value=9, step=1,
+                                key=priority_key,
+                                label_visibility="collapsed",
+                                on_change=_today_priority_cb,
+                                args=(priority_key, task['main_project_name'],
+                                      task['task_name'], task.get('id')),
                             )
-                            if new_priority != task.get('priority', 0):
-                                _save_today_priority(task, new_priority)
-                                st.rerun()
+                        # Callbacks, so that a click costs one run rather
+                        # than two (issue #648).
                         with col_start_btn:
-                            if st.button("▶", key=f"start_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Start work on task"), disabled=is_active or status == 'done'):
-                                st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
-                                st.rerun()
+                            st.button("▶", key=f"start_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
+                                      disabled=is_active or status == 'done',
+                                      on_click=_start_work_cb, args=(task['main_project_name'], task.get('id')))
                         with col_edit_btn:
-                            if st.button("✎", key=f"edit_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Edit Task")):
-                                st.session_state.context['selected_main'] = task['main_project_name']
-                                st.session_state.context['selected_task'] = task['task_name']
-                                st.session_state.context['selected_task_id'] = task.get('id')
-                                st.session_state.context['return_to'] = 'today_view'
-                                navigate_to('edit_task_form')
+                            st.button("✎", key=f"edit_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
+                                      on_click=nav_cb, args=('edit_task_form',),
+                                      kwargs={'selected_main': task['main_project_name'],
+                                              'selected_task': task['task_name'],
+                                              'selected_task_id': task.get('id'),
+                                              'return_to': 'today_view'})
                         with col_done_btn:
-                            if st.button("✓", key=f"done_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}", help=_("Done"), disabled=is_done):
-                                st.session_state.tracker.update_task(
-                                    task['main_project_name'],
-                                    task['task_name'],
-                                    status='done',
-                                    recurring=task.get('recurring'),
-                                    frequency=task.get('frequency'),
-                                    userdefined_days=task.get('userdefined_days'),
-                                    task_id=task.get('id'),
-                                )
-                                st.rerun()
+                            st.button("✓", key=f"done_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
+                                      disabled=is_done, on_click=_mark_done_cb,
+                                      args=(task['main_project_name'], task['task_name'], task.get('id')))
                 finally:
                     # .get, because this runs while an exception may already
-                    # be on its way out - usually the one st.rerun() raises,
-                    # which is expected here. A KeyError raised in a finally
-                    # replaces that exception with itself, so bookkeeping
-                    # that failed would be reported instead of what actually
-                    # happened. Keeping the value we drew with is right in
+                    # be on its way out - the one a newer click's rerun
+                    # raises, which is expected here. A KeyError raised in
+                    # a finally replaces that exception with itself, so
+                    # bookkeeping that failed would be reported instead of
+                    # what actually happened. Keeping the value we drew with is right in
                     # either case: the widget did not report a new one.
                     st.session_state.today_view_expanded_projects[main_proj_name] = (
                         st.session_state.get(expander_key, is_expanded))
@@ -3163,10 +3290,8 @@ def view_email_assignment():
         render_markdown_editor(*[f"email_task_note_{task['id']}"
                                  for task in hidden_tasks], under_each=True)
 
-    if st.button(_("Back"), use_container_width=True):
-        if 'email_fetched' in st.session_state: del st.session_state.email_fetched
-        if 'email_task_total' in st.session_state: del st.session_state.email_task_total
-        navigate_to(st.session_state.context.get('return_to', 'today_view'))
+    st.button(_("Back"), use_container_width=True, key="email_assignment_back",
+              on_click=_leave_email_cb, args=(st.session_state.context.get('return_to', 'today_view'),))
 
 def view_project_management():
     """
@@ -3181,8 +3306,8 @@ def view_project_management():
     
     st.divider()
     
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to('today_view')
+    st.button(_("Back"), use_container_width=True, key="project_management_back",
+              on_click=nav_cb, args=('today_view',))
 
 def view_main_project_mgmt():
     """
@@ -3220,8 +3345,8 @@ def view_main_project_mgmt():
     
     st.divider()
     
-    if st.button(_("Back"), use_container_width=True, key="mgmt_back_proj"):
-        navigate_to('project_management')
+    st.button(_("Back"), use_container_width=True, key="mgmt_back_proj",
+              on_click=nav_cb, args=('project_management',))
 
 def view_task_mgmt():
     """
@@ -3268,8 +3393,8 @@ def view_task_mgmt():
     
     st.divider()
     
-    if st.button(_("Back"), use_container_width=True, key="t_mgmt_back"):
-        navigate_to('project_management')
+    st.button(_("Back"), use_container_width=True, key="t_mgmt_back",
+              on_click=nav_cb, args=('project_management',))
 
 def view_reporting():
     """
@@ -3283,7 +3408,6 @@ def view_reporting():
         st.session_state.context['return_to'] = 'reporting'
         st.session_state.context['report'] = report
         navigate_to('view_report')
-        st.rerun()
     if st.button(_("Daily Report (Specific Day)"), use_container_width=True):
         st.session_state.context['return_to'] = 'reporting'
         navigate_to('report_specific_day')
@@ -3302,8 +3426,8 @@ def view_reporting():
     
     st.divider()
     
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to('today_view')
+    st.button(_("Back"), use_container_width=True, key="reporting_back",
+              on_click=nav_cb, args=('today_view',))
 
 def view_settings():
     """
@@ -3910,8 +4034,8 @@ def view_settings():
 
     st.divider()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'today_view'))
+    st.button(_("Back"), use_container_width=True, key="settings_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'today_view'),))
 
 def render_register_form(base_url):
     """
@@ -3971,10 +4095,8 @@ def view_add_main_project():
             set_feedback(_("Project '{name}' added.").format(name=name))
             st.session_state.context = {}
             navigate_to(return_to)
-            st.rerun()
-    if st.button(_("Cancel"), use_container_width=True):
-        st.session_state.context = {}
-        navigate_to(return_to)
+    st.button(_("Cancel"), use_container_width=True, key="add_main_project_cancel",
+              on_click=nav_fresh_cb, args=(return_to,))
 
 def view_close_task():
     """
@@ -3985,8 +4107,8 @@ def view_close_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not main_projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="close_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -3996,8 +4118,8 @@ def view_close_task():
     
     if not sub_projects:
         st.info(_("No open tasks to close in '{name}'.").format(name=selected_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="close_task_back_2",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     with st.form("close_sub_form"):
@@ -4014,12 +4136,11 @@ def view_close_task():
             if st.session_state.tracker.close_task(selected_main, selected_sub, task_id=selected_id):
                 set_feedback(_("Task '{sub_name}' in '{main_name}' has been closed.").format(sub_name=selected_sub, main_name=selected_main))
                 navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Main project or task not found."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="close_task_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_reopen_task():
     """
@@ -4030,8 +4151,8 @@ def view_reopen_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not main_projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="reopen_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -4041,8 +4162,8 @@ def view_reopen_task():
     
     if not sub_projects:
         st.info(_("No closed tasks to reopen in '{name}'.").format(name=selected_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="reopen_task_back_2",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     with st.form("reopen_sub_form"):
@@ -4059,12 +4180,11 @@ def view_reopen_task():
             if st.session_state.tracker.reopen_task(selected_main, selected_sub, task_id=selected_id):
                 set_feedback(_("Task '{sub_name}' in '{main_name}' has been reopened.").format(sub_name=selected_sub, main_name=selected_main))
                 navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Main project or task not found."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="reopen_task_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_delete_task():
     """
@@ -4075,8 +4195,8 @@ def view_delete_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not main_projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="delete_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -4086,8 +4206,8 @@ def view_delete_task():
     
     if not sub_projects:
         st.info(_("No open tasks to delete in '{name}'.").format(name=selected_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="delete_task_back_2",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     with st.form("delete_sub_form"):
@@ -4105,12 +4225,11 @@ def view_delete_task():
             if st.session_state.tracker.delete_task(selected_main, selected_sub, task_id=selected_id):
                 set_feedback(_("Task '{sub_name}' deleted from '{main_name}'.").format(sub_name=selected_sub, main_name=selected_main))
                 navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Main project or task not found."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="delete_task_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_move_task():
     """
@@ -4121,8 +4240,8 @@ def view_move_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not main_projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="move_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -4132,16 +4251,16 @@ def view_move_task():
     
     if not sub_projects:
         st.info(_("No tasks found in '{name}'.").format(name=source_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="move_task_back_2",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     target_options = [p for p in main_options if p != source_main]
     
     if not target_options:
         st.warning(_("No other projects available to move to."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="move_task_back_3",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     with st.form("move_sub_form"):
@@ -4160,12 +4279,11 @@ def view_move_task():
             if st.session_state.tracker.move_task(source_main, selected_sub, target_main, task_id=selected_id):
                 set_feedback(_("Task '{sub}' moved from '{src}' to '{dst}'.").format(sub=selected_sub, src=source_main, dst=target_main))
                 navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Could not move task."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="move_task_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_list_inactive_tasks():
     """
@@ -4204,8 +4322,8 @@ def view_list_inactive_tasks():
     else:
         st.info(_("No tasks found inactive for more than {weeks} weeks.").format(weeks=weeks))
         
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Back"), use_container_width=True, key="list_inactive_tasks_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def _as_paragraph(text):
     """
@@ -4262,8 +4380,8 @@ def view_list_closed_tasks():
     else:
         st.info(_("No closed tasks found."))
         
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Back"), use_container_width=True, key="list_closed_tasks_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_delete_all_closed_tasks():
     """
@@ -4284,8 +4402,8 @@ def view_delete_all_closed_tasks():
     
     if not to_delete:
         st.info(_("No closed tasks found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="delete_all_closed_tasks_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     st.warning(_("Are you sure you want to delete {count} closed tasks? This action cannot be undone.").format(count=len(to_delete)))
@@ -4302,10 +4420,9 @@ def view_delete_all_closed_tasks():
         
         set_feedback(_("Successfully deleted {count} tasks.").format(count=deleted_count))
         navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-        st.rerun()
         
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="delete_all_closed_tasks_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_promote_task():
     """
@@ -4316,8 +4433,8 @@ def view_promote_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not main_projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="promote_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -4327,8 +4444,8 @@ def view_promote_task():
     
     if not sub_projects:
         st.info(_("No open tasks to promote in '{name}'.").format(name=selected_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="promote_task_back_2",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     with st.form("promote_sub_form"):
@@ -4348,12 +4465,11 @@ def view_promote_task():
             if success:
                 set_feedback(message)
                 navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-                st.rerun()
             else:
                 st.error(f"Error: {message}")
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="promote_task_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_list_main_projects():
     """
@@ -4367,8 +4483,8 @@ def view_list_main_projects():
             st.markdown(f"**{p['main_project_name']}** {status}")
     else:
         st.info(_("No projects found."))
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Back"), use_container_width=True, key="list_main_projects_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_rename_main_project():
     """
@@ -4379,8 +4495,8 @@ def view_rename_main_project():
     
     if not projects:
         st.info(_("No open projects to rename."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="rename_main_project_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -4398,12 +4514,11 @@ def view_rename_main_project():
             elif st.session_state.tracker.rename_main_project(selected_project, new_name):
                 set_feedback(_("Project '{old_name}' successfully renamed to '{new_name}'.").format(old_name=selected_project, new_name=new_name))
                 navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Could not rename. The new name '{new_name}' might already exist.").format(new_name=new_name))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="rename_main_project_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_list_tasks():
     """
@@ -4414,8 +4529,8 @@ def view_list_tasks():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='all')
     if not main_projects:
         st.info(_("No projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="list_tasks_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     options = [p['main_project_name'] for p in main_projects]
@@ -4430,13 +4545,13 @@ def view_list_tasks():
             status_text = f"({_('closed')})" if t['status'] == 'closed' else ""
             display_name = f"{name} (done)" if t['status'] == 'done' else name
             recurring_info = " ↻" if t.get('recurring') else ""
-            priority_info = f" 🔺{t.get('priority', 0)}" if t.get('priority', 0) > 0 else ""
+            priority_info = _priority_mark(t)
             st.markdown(f"{display_name} {status_text}{recurring_info}{priority_info}")
     else:
         st.info(_("No tasks found for '{name}'.").format(name=selected_main))
         
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Back"), use_container_width=True, key="list_tasks_back_2",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 
 def view_rename_task():
     """
@@ -4447,8 +4562,8 @@ def view_rename_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not main_projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="rename_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -4458,8 +4573,8 @@ def view_rename_task():
     
     if not tasks:
         st.info(_("No open tasks to rename in '{name}'.").format(name=selected_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="rename_task_back_2",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         return
 
     selected_idx = st.selectbox(_("Select Task"), range(len(tasks)), format_func=lambda i: f"{tasks[i]['task_name']} (done)" if tasks[i].get('status') == 'done' else tasks[i]['task_name'])
@@ -4478,12 +4593,11 @@ def view_rename_task():
             elif st.session_state.tracker.rename_task(selected_main, selected_task, new_name, task_id=selected_id):
                 set_feedback(_("Task '{old_name}' renamed to '{new_name}'.").format(old_name=selected_task, new_name=new_name))
                 navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Could not rename. The new name might already exist."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="rename_task_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
         
 def view_close_main_project():
     """
@@ -4494,8 +4608,8 @@ def view_close_main_project():
     
     if not projects:
         st.info(_("No open projects to close."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="close_main_project_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -4508,12 +4622,11 @@ def view_close_main_project():
             if st.session_state.tracker.close_main_project(selected_project):
                 set_feedback(_("Project '{name}' has been closed.").format(name=selected_project))
                 navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Project not found."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="close_main_project_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_reopen_main_project():
     """
@@ -4524,8 +4637,8 @@ def view_reopen_main_project():
     
     if not projects:
         st.info(_("No closed projects to reopen."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="reopen_main_project_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -4538,12 +4651,11 @@ def view_reopen_main_project():
             if st.session_state.tracker.reopen_main_project(selected_project):
                 set_feedback(_("Project '{name}' has been reopened.").format(name=selected_project))
                 navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Project not found."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="reopen_main_project_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_delete_main_project():
     """
@@ -4554,8 +4666,8 @@ def view_delete_main_project():
     
     if not projects:
         st.info(_("No projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="delete_main_project_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -4569,12 +4681,11 @@ def view_delete_main_project():
             if st.session_state.tracker.delete_main_project(selected_project):
                 set_feedback(_("Project '{name}' has been deleted.").format(name=selected_project))
                 navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
-                st.rerun()
             else:
                 st.error(_("Error: Project not found."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="delete_main_project_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_list_inactive_main_projects():
     """
@@ -4594,8 +4705,8 @@ def view_list_inactive_main_projects():
     else:
         st.info(_("No projects found inactive for more than {weeks} weeks.").format(weeks=weeks))
         
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Back"), use_container_width=True, key="list_inactive_main_projects_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_demote_main_project():
     """
@@ -4606,8 +4717,8 @@ def view_demote_main_project():
     projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not projects:
         st.info(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+        st.button(_("Back"), use_container_width=True, key="demote_main_project_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -4631,12 +4742,11 @@ def view_demote_main_project():
             if success:
                 set_feedback(message)
                 navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
-                st.rerun()
             else:
                 st.error(f"Error: {message}")
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Cancel"), use_container_width=True, key="demote_main_project_cancel",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_list_completed_main():
     """
@@ -4653,8 +4763,8 @@ def view_list_completed_main():
     else:
         st.info(_("No completed projects found."))
         
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'main_project_mgmt'))
+    st.button(_("Back"), use_container_width=True, key="list_completed_main_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'main_project_mgmt'),))
 
 def view_add_task():
     """
@@ -4665,7 +4775,8 @@ def view_add_task():
     projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not projects:
         st.warning(_("No open projects found. Please add one first."))
-        if st.button(_("Back"), use_container_width=True): navigate_to(return_to)
+        st.button(_("Back"), use_container_width=True, key="add_task_back",
+                  on_click=nav_cb, args=(return_to,))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -4674,10 +4785,8 @@ def view_add_task():
     if st.button(_("Next"), use_container_width=True):
         st.session_state.context['selected_main'] = selected
         navigate_to('add_task_form')
-        st.rerun()
-    if st.button(_("Cancel"), use_container_width=True):
-        st.session_state.context = {}
-        navigate_to(return_to)
+    st.button(_("Cancel"), use_container_width=True, key="add_task_cancel",
+              on_click=nav_fresh_cb, args=(return_to,))
 
 def render_note_area_css(min_height):
     """
@@ -4833,7 +4942,7 @@ def render_task_fields(kind, identity, task, projects=None):
         "recurring": bool(task.get("recurring", False)),
         "frequency": frequency,
         "userdefined_days": _whole(task.get("userdefined_days"), 1, 1, 10 ** 6),
-        "priority": _whole(task.get("priority"), 0, 0, 9),
+        "priority": _shown_priority(task),
         "note": task.get("note") or "",
     }
     opened_for = kind + "_task__for"
@@ -4960,7 +5069,6 @@ def view_add_task_form():
     if not main_project:
         set_feedback(_("No project selected. Please start again."), "error")
         navigate_to('add_task')
-        st.rerun()
         return
 
     render_header(_("Add Task"), f"{_('To Project:')} {main_project}")
@@ -4998,9 +5106,8 @@ def view_add_task_form():
                 # a form that did not save, as the edit form already says.
                 st.error(_("Main project '{name}' not found.").format(name=main_project))
     with col_btn2:
-        if st.button(_("Cancel"), use_container_width=True):
-            close_task_form("new")
-            navigate_to(return_to)
+        st.button(_("Cancel"), use_container_width=True, key="add_task_form_cancel",
+                  on_click=_cancel_task_form_cb, args=('new', return_to))
 
 def view_edit_task():
     """Step 1 of editing a task: Select the main project."""
@@ -5009,16 +5116,15 @@ def view_edit_task():
     projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not projects:
         st.warning(_("No open projects found."))
-        if st.button(_("Back"), use_container_width=True): navigate_to(return_to)
+        st.button(_("Back"), use_container_width=True, key="edit_task_back",
+                  on_click=nav_cb, args=(return_to,))
         return
     selected = st.selectbox(_("Project"), [p['main_project_name'] for p in projects])
     if st.button(_("Next"), use_container_width=True):
         st.session_state.context['selected_main'] = selected
         navigate_to('edit_task_select_task')
-        st.rerun()
-    if st.button(_("Cancel"), use_container_width=True):
-        st.session_state.context = {}
-        navigate_to(return_to)
+    st.button(_("Cancel"), use_container_width=True, key="edit_task_cancel",
+              on_click=nav_fresh_cb, args=(return_to,))
 
 def view_edit_task_select_task():
     """Step 2 of editing a task: Select the task from the chosen project."""
@@ -5028,7 +5134,8 @@ def view_edit_task_select_task():
     tasks = st.session_state.tracker.list_tasks(main_project_name=main_project, status_filter='open')
     if not tasks:
         st.info(_("No open tasks found."))
-        if st.button(_("Back"), use_container_width=True): navigate_to('edit_task')
+        st.button(_("Back"), use_container_width=True, key="edit_task_select_task_back",
+                  on_click=nav_cb, args=('edit_task',))
         return
     selected_idx = st.selectbox(
         _("Select Task"), 
@@ -5040,10 +5147,8 @@ def view_edit_task_select_task():
         st.session_state.context['selected_task'] = selected_task
         st.session_state.context['selected_task_id'] = tasks[selected_idx].get('id')
         navigate_to('edit_task_form')
-        st.rerun()
-    if st.button(_("Back"), use_container_width=True):
-        # Return context is kept, Step 1 will handle final cancel
-        navigate_to('edit_task')
+    st.button(_("Back"), use_container_width=True, key="edit_task_select_task_back_2",
+              on_click=nav_cb, args=('edit_task',))
 
 def _is_running(current_work, task):
     """
@@ -5093,7 +5198,8 @@ def view_edit_task_form():
     task_details = st.session_state.tracker._get_task(main_project, task_name, task_id)
     if not task_details:
         st.error(_("Task not found."))
-        if st.button(_("Back"), use_container_width=True): navigate_to(return_to)
+        st.button(_("Back"), use_container_width=True, key="edit_task_form_back",
+                  on_click=nav_cb, args=(return_to,))
         return
     # From here on the task the form shows, by its id, whatever led here.
     # Found by name - the current-work box used to open the form that way -
@@ -5183,9 +5289,8 @@ def view_edit_task_form():
                     st.error(problem if target is None else _("Error: Could not update task."))
 
     with col_cancel:
-        if st.button(_("Cancel"), use_container_width=True):
-            close_task_form("edit")
-            navigate_to(return_to)
+        st.button(_("Cancel"), use_container_width=True, key="edit_task_form_cancel",
+                  on_click=_cancel_task_form_cb, args=('edit', return_to))
 
 def view_start_work():
     """
@@ -5197,8 +5302,8 @@ def view_start_work():
     projects = st.session_state.tracker.list_main_projects(status_filter='open')
     if not projects:
         st.info(_("No open projects found. Please add one first."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(return_to)
+        st.button(_("Back"), use_container_width=True, key="start_work_back",
+                  on_click=nav_cb, args=(return_to,))
         return
 
     options = [p['main_project_name'] for p in projects]
@@ -5207,8 +5312,8 @@ def view_start_work():
     tasks = st.session_state.tracker.list_tasks(main_project_name=selected_main, status_filter='open')
     if not tasks:
         st.info(_("No open tasks to start work on in '{name}'.").format(name=selected_main))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(return_to)
+        st.button(_("Back"), use_container_width=True, key="start_work_back_2",
+                  on_click=nav_cb, args=(return_to,))
         return
 
     with st.form("start_work_form"):
@@ -5225,12 +5330,11 @@ def view_start_work():
             if st.session_state.tracker.start_work(selected_main, task_name=selected_task_name, task_id=selected_task_id):
                 set_feedback(_("Work started on '{task_name}' in project '{main_name}'.").format(task_name=selected_task_name, main_name=selected_main))
                 navigate_to(return_to)
-                st.rerun()
             else:
                 st.error(_("Error starting work."))
 
-    if st.button(_("Cancel"), use_container_width=True):
-        navigate_to(return_to)
+    st.button(_("Cancel"), use_container_width=True, key="start_work_cancel",
+              on_click=nav_cb, args=(return_to,))
 
 def view_show_current_work():
     """
@@ -5251,8 +5355,8 @@ def view_show_current_work():
     else:
         st.info(_("No active work session."))
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'today_view'))
+    st.button(_("Back"), use_container_width=True, key="show_current_work_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'today_view'),))
 
 def view_report_specific_day():
     """
@@ -5268,10 +5372,9 @@ def view_report_specific_day():
             report = st.session_state.tracker.generate_daily_report(selected_date)
             st.session_state.context['report'] = report
             navigate_to('view_report')
-            st.rerun()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'reporting'))
+    st.button(_("Back"), use_container_width=True, key="report_specific_day_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
 
 def view_report_date_range():
     """
@@ -5295,10 +5398,9 @@ def view_report_date_range():
                 report = st.session_state.tracker.generate_date_range_report(start_date, end_date)
                 st.session_state.context['report'] = report
                 navigate_to('view_report')
-                st.rerun()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'reporting'))
+    st.button(_("Back"), use_container_width=True, key="report_date_range_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
 
 def view_report_detailed_task():
     """
@@ -5309,8 +5411,8 @@ def view_report_detailed_task():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='all')
     if not main_projects:
         st.info(_("No projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'reporting'))
+        st.button(_("Back"), use_container_width=True, key="report_detailed_task_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -5319,10 +5421,9 @@ def view_report_detailed_task():
     if st.button(_("Next"), use_container_width=True):
         st.session_state.context['selected_main'] = selected_main
         navigate_to('report_detailed_task_select_task')
-        st.rerun()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'reporting'))
+    st.button(_("Back"), use_container_width=True, key="report_detailed_task_back_2",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
 
 def view_report_detailed_task_select_task():
     """
@@ -5332,7 +5433,6 @@ def view_report_detailed_task_select_task():
     if not main_project:
         set_feedback(_("No project selected. Please start again."), "error")
         navigate_to('report_detailed_task')
-        st.rerun()
         return
 
     render_header(_("Detailed Task Report"), f"{_('Step 2: Select Task from')} {main_project}")
@@ -5340,8 +5440,8 @@ def view_report_detailed_task_select_task():
     tasks = st.session_state.tracker.list_tasks(main_project_name=main_project, status_filter='all')
     if not tasks:
         st.info(_("No tasks found for '{name}'.").format(name=main_project))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to('report_detailed_task')
+        st.button(_("Back"), use_container_width=True, key="report_detailed_task_select_task_back",
+                  on_click=nav_cb, args=('report_detailed_task',))
         return
 
     selected_idx = st.selectbox(
@@ -5354,10 +5454,9 @@ def view_report_detailed_task_select_task():
         report = st.session_state.tracker.generate_task_report(main_project, selected_task)
         st.session_state.context['report'] = report
         navigate_to('view_report')
-        st.rerun()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to('report_detailed_task')
+    st.button(_("Back"), use_container_width=True, key="report_detailed_task_select_task_back_2",
+              on_click=nav_cb, args=('report_detailed_task',))
 
 def view_report_detailed_main():
     """
@@ -5368,8 +5467,8 @@ def view_report_detailed_main():
     main_projects = st.session_state.tracker.list_main_projects(status_filter='all')
     if not main_projects:
         st.info(_("No projects found."))
-        if st.button(_("Back"), use_container_width=True):
-            navigate_to(st.session_state.context.get('return_to', 'reporting'))
+        st.button(_("Back"), use_container_width=True, key="report_detailed_main_back",
+                  on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
         return
 
     main_options = [p['main_project_name'] for p in main_projects]
@@ -5381,10 +5480,9 @@ def view_report_detailed_main():
             report = st.session_state.tracker.generate_main_project_report(selected_main)
             st.session_state.context['report'] = report
             navigate_to('view_report')
-            st.rerun()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'reporting'))
+    st.button(_("Back"), use_container_width=True, key="report_detailed_main_back_2",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
 
 def view_report_detailed_daily():
     """
@@ -5400,10 +5498,9 @@ def view_report_detailed_daily():
             report = st.session_state.tracker.generate_detailed_daily_report(selected_date)
             st.session_state.context['report'] = report
             navigate_to('view_report')
-            st.rerun()
 
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'reporting'))
+    st.button(_("Back"), use_container_width=True, key="report_detailed_daily_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
 
 def view_report_display():
     """
@@ -5443,8 +5540,8 @@ def view_report_display():
     
     st.divider()
     
-    if st.button(_("Back"), use_container_width=True):
-        navigate_to(st.session_state.context.get('return_to', 'reporting'))
+    st.button(_("Back"), use_container_width=True, key="report_display_back",
+              on_click=nav_cb, args=(st.session_state.context.get('return_to', 'reporting'),))
 
 # --- Main Router ---
 
@@ -5545,7 +5642,6 @@ else:
     st.error(f"Menu '{st.session_state.menu}' not found.")
     if st.button("Reset"):
         navigate_to('today_view')
-        st.rerun()
 
 # --- Sidebar Footer ---
 with st.sidebar:

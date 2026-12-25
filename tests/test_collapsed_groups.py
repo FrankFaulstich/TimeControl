@@ -322,10 +322,9 @@ class TestTheTodayTab(_Groups, unittest.TestCase):
 
     def test_and_one_typed_while_the_tasks_are_sorted(self):
         """
-        A field's key holds its row's place in the group, so the closed group
-        has to be looked through in the order it was drawn in: alphabetical
-        here, Reading before Typing, the other way round from how they were
-        added.
+        A field's key holds its row's place in the group: alphabetical here,
+        Reading before Typing, the other way round from how they were added.
+        The field's callback knows its task all the same (issue #651).
         """
         self.app.selectbox(key='today_task_order').set_value('alphabetical')
         self._run()
@@ -337,7 +336,7 @@ class TestTheTodayTab(_Groups, unittest.TestCase):
         self.assertEqual(self._stored_priority('Work', 'Reading'), 0)
 
     def test_and_closing_one_with_nothing_typed_stores_nothing(self):
-        """Every field of the group closed in this run is looked at; only a new value is a reason to write."""
+        """Closing a group is no change to any of its fields: nothing is written."""
         with mock.patch.object(TimeTracker, 'update_task', autospec=True,
                                side_effect=TimeTracker.update_task) as update:
             self._click('Work', False)
@@ -345,7 +344,7 @@ class TestTheTodayTab(_Groups, unittest.TestCase):
         self.assertEqual(update.call_count, 0)
 
     def test_not_even_with_its_rows_sorted_anew_in_that_run(self):
-        """Sorted anew, the rows' places - and so their keys - are ones no field has had yet."""
+        """Sorted anew, the rows' places - and so their keys - change, and still nothing is written."""
         with mock.patch.object(TimeTracker, 'update_task', autospec=True,
                                side_effect=TimeTracker.update_task) as update:
             self.app.selectbox(key='today_task_order').set_value('alphabetical')
@@ -354,7 +353,7 @@ class TestTheTodayTab(_Groups, unittest.TestCase):
         self.assertEqual(update.call_count, 0)
 
     def test_and_one_typed_into_an_open_group_is_stored_once(self):
-        """By its own field: the rescue for closed groups leaves the open ones alone."""
+        """By the field's on_change callback, once (issue #651)."""
         with mock.patch.object(TimeTracker, 'update_task', autospec=True,
                                side_effect=TimeTracker.update_task) as update:
             self._priority_field('Work', 'Typing').set_value(7)

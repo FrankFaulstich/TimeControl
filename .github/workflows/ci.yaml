@@ -3,8 +3,10 @@ name: Continuous Integration
 on:
   push:
     branches: [ "main" ]
+  # Every pull request, whatever it is to be merged into. One that builds on
+  # another - #704 into issue650's branch, say - otherwise went untested
+  # until the one below it was merged and GitHub moved it onto main.
   pull_request:
-    branches: [ "main" ]
 
 jobs:
   build-and-test:
@@ -17,6 +19,19 @@ jobs:
         # in October 2026 - Streamlit and pandas had already gone on
         # without it - and 3.15 came in with issue #669.
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # macOS with the oldest and the newest version only. GitHub's macOS
+        # runners are the scarce ones: with five jobs at a time, runs kept
+        # failing on "The job was not acquired by Runner", or waited half an
+        # hour for one. What differs on macOS is the platform - paths, the
+        # config folder, the file system - and the two ends of the range
+        # cover that; Linux and Windows still run every version.
+        exclude:
+          - os: macos-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.14"
 
     steps:
     - name: Checkout Code

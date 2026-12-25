@@ -3506,3 +3506,6 @@ msgstr "Se aplica a «Planificación de tareas» y a la lista de tareas inactiva
 
 msgid "List settings saved."
 msgstr "Configuración de listas guardada."
+
+msgid "The change could not be saved: {error}"
+msgstr "No se pudo guardar el cambio: {error}"

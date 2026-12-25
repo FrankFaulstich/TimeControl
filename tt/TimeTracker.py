@@ -143,6 +143,13 @@ class TimeTracker:
     # their inode numbers. So a read is trusted for this long at most, and
     # after that the file is read again whatever it looks like - the longest
     # a change the comparison cannot see can go unseen.
+    #
+    # Read, but not necessarily taken in (issue #650): reading the text is
+    # the cheap part, a few milliseconds where turning it into the document
+    # takes ten times that, and the text is compared with the one last read
+    # or written here first. Only a file that says something else is taken
+    # in again. Clicks in the interface are minutes apart, so this is what
+    # nearly every one of them used to pay for its own last save.
     TRUST_UNCHANGED_SECONDS = 30.0
     # How long the e-mail import may take to open its connection, the name
     # lookup included - which imaplib's own timeout does not cover, see
@@ -263,6 +270,10 @@ class TimeTracker:
         # and when it was last read - see is_current(). Nothing yet.
         self._signature = None
         self._read_at = 0.0
+        # And what it said then, word for word - see _read_document(). None
+        # whenever _signature is: what says that memory is still what the
+        # file held says it of the text too. See _forget_file().
+        self._text = None
         # How many documents have been read into self.data. The interface
         # freezes each new one for the garbage collector - see tt/gc_freeze.py.
         self.read_count = 0
@@ -344,7 +355,7 @@ class TimeTracker:
             except BaseException:
                 # What it got as far as changing is in memory and not in the
                 # file, and the outer block may catch this and carry on.
-                self._signature = None
+                self._forget_file()
                 raise
             return
         # Not below zero: the lock of this object would take -1 as no limit
@@ -357,12 +368,12 @@ class TimeTracker:
             try:
                 if not self.is_current():
                     self._read_document()
-                self._signature = None
+                self._forget_file()
                 yield
             except BaseException:
                 # Needed although it was cleared above: the block may have
                 # saved, and then changed more before it raised.
-                self._signature = None
+                self._forget_file()
                 raise
             finally:
                 self._nesting.depth = 0
@@ -532,7 +543,7 @@ class TimeTracker:
         except Exception as e:
             print(_("An unexpected error occurred during dependency check: {error}").format(error=e))
 
-    def _load_data(self):
+    def _load_data(self, unless=None):
         """
         Loads the project data from the configured JSON file.
         If the file does not exist, an empty data dictionary is returned.
@@ -542,19 +553,32 @@ class TimeTracker:
         read then no longer matches what was noted, whichever version the
         read came back with, and the next look reads it again.
 
-        :return: A dictionary containing the loaded project data.
+        :param unless: Text the document in memory is known to have been
+            read from or written as. A file that still says exactly that is
+            not taken in again (issue #650): then nothing is returned, and
+            only the look at the file is noted.
+        :return: A dictionary containing the loaded project data, or None
+            if the file says what `unless` does.
         :rtype: dict
         """
         if os.path.exists(self.file_path):
             read_at = time.monotonic()
             signature = self._file_signature()
             with open(self.file_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
+                text = f.read()
+            if unless is not None and text == unless:
+                data = None
+            else:
+                # The text kept from before goes now rather than after the
+                # parse: on a large document it is tens of megabytes.
+                self._text = unless = None
+                data = json.loads(text)
+            self._text = text
             self._signature = signature
             self._read_at = read_at
             return data
         else:
-            self._signature = None
+            self._forget_file()
             return {"projects": []}
 
     def _read_document(self):
@@ -567,18 +591,41 @@ class TimeTracker:
 
         A migration that changed something is saved under the file lock -
         directly inside exclusive(), otherwise see _save_migration().
+
+        A file that still says word for word what it said when memory was
+        last read from it or written to it is not taken in again (issue
+        #650): memory already is that document. That holds only while
+        _signature is set. Whatever may have left memory differing from the
+        file - a block of exclusive() that raised or did not save, a
+        migration not yet saved - clears it, and then the file is taken in
+        whatever it says. The migration runs either way: one of its steps
+        goes by the date, dropping tombstones past TOMBSTONE_RETENTION_DAYS,
+        and a session that runs for days would otherwise keep them until
+        something else wrote the file.
         """
         try:
-            self.data = self._load_data()
-            self.read_count += 1
+            data = self._load_data(unless=self._text if self._signature is not None else None)
+            if data is not None:
+                self.data = data
+                self.read_count += 1
             if self._migrate_data_structure():
                 if getattr(self._nesting, 'depth', 0):
                     self._save_data()
                 else:
                     self._save_migration()
         except BaseException:
-            self._signature = None
+            self._forget_file()
             raise
+
+    def _forget_file(self):
+        """
+        Notes that memory may no longer be what the file holds - is about to
+        be changed, or was and has not been saved. Until the next read or
+        save, every look at the file reads it, and takes it in whatever it
+        says.
+        """
+        self._signature = None
+        self._text = None
 
     def _save_migration(self):
         """
@@ -606,7 +653,7 @@ class TimeTracker:
         """
         noted = self._signature
         # Memory differs from the file until this has gone through.
-        self._signature = None
+        self._forget_file()
         try:
             with self._holding(0), locked(self._lock_path(), timeout=0):
                 self._nesting.depth = 1
@@ -644,7 +691,9 @@ class TimeTracker:
         failure as "keep what we have".
 
         Reads nothing when is_current() says the file has not changed since
-        it was last read or written here (issue #640). The interface calls
+        it was last read or written here (issue #640), and takes in nothing
+        when the file still says what it said then (issue #650, see
+        _read_document()). The interface calls
         this on every click, and on a large document a read took a fifth of
         a second and a few hundred megabytes for the moment, only to arrive
         at what was in memory already.
@@ -835,13 +884,17 @@ class TimeTracker:
         same text either way. The file it ends up in is byte for byte what
         json.dump() wrote, line endings included: it goes through the same
         text-mode file, which on Windows still turns each line feed into
-        CR LF. The price is the document held twice in memory for a moment.
+        CR LF. The price is the document held twice in memory - for a moment
+        once, now for as long as it is the file's: the text is kept, so that
+        a later look can tell the file still says it without parsing it
+        (issue #650). The text kept from before goes first, so that there
+        are never two.
 
         Afterwards the new file is noted as matching memory, for
         is_current() - but only if it still is the file this wrote.
         """
         # Memory differs from the file until this has gone through.
-        self._signature = None
+        self._forget_file()
         # Before the temporary file exists: a document that cannot be
         # written out leaves nothing behind to clean up.
         text = json.dumps(self.data, indent=2)
@@ -856,9 +909,9 @@ class TimeTracker:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
             raise
-        self._note_own_file(written)
+        self._note_own_file(written, text)
 
-    def _note_own_file(self, written):
+    def _note_own_file(self, written, text):
         """
         Notes the file just saved as the one memory matches - if it still is
         that file. Something outside this application may have put another in
@@ -868,7 +921,13 @@ class TimeTracker:
         Compared without st_ctime, which the move into place changes on
         POSIX, and noted with it as it is now.
 
+        The text goes with it, for _read_document(). Not the time: the time
+        limit of is_current() runs from the last read, see
+        test_saving_here_does_not_restart_the_window.
+
         :param written: os.stat() of the file as it was written, before the move.
+        :param text: What was written - as read back in text mode, which on
+            Windows turns the line ends written as CR LF back into LF.
         """
         try:
             signature = self._file_signature()
@@ -876,6 +935,8 @@ class TimeTracker:
             return
         if signature[:4] == (written.st_dev, written.st_ino,
                              written.st_size, written.st_mtime_ns):
+            # The text first: a signature set is what says it can be relied on.
+            self._text = text
             self._signature = signature
 
     def _replace_when_windows_lets_go(self, tmp_path):

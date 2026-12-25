@@ -387,8 +387,10 @@ def open_sealed(wire, master, context):
 #
 # It is compressed first. A document is repetitive JSON and shrinks a great
 # deal; the ciphertext then has to travel as base64, which grows it by a
-# third, and the server refuses anything over four megabytes. Compressing
-# before encrypting is what keeps a real document inside that.
+# third, and the server refuses anything over 16 MiB (MAX_SNAPSHOT_BYTES in
+# tt/sync_client.py). Compressing before encrypting is what keeps a real
+# document well inside that: the large test document, 32.6 MB as compact
+# JSON, comes to about 9 MB sealed, where sent plainly it would be refused.
 #
 # And the sequence number is bound into it. The server hands back a snapshot
 # along with the number it claims the snapshot covers, and the client has no

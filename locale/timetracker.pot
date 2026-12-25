@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 08:51+0100\n"
+"POT-Creation-Date: 2026-12-24 10:31+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,98 +17,111 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: sl/SL_Menu.py:355 sl/SL_Menu.py:2890 sl/SL_Menu.py:4863
+#: sl/SL_Menu.py:355 sl/SL_Menu.py:2952 sl/SL_Menu.py:4904
 msgid "Priority"
 msgstr ""
 
-#: sl/SL_Menu.py:678
+#: sl/SL_Menu.py:574
+#, python-brace-format
+msgid "The change could not be saved: {error}"
+msgstr ""
+
+#: sl/SL_Menu.py:605
+msgid "Work session stopped successfully."
+msgstr ""
+
+#: sl/SL_Menu.py:607
+msgid "No active work session to stop."
+msgstr ""
+
+#: sl/SL_Menu.py:792
 #, python-brace-format
 msgid "Version {version}"
 msgstr ""
 
-#: sl/SL_Menu.py:691 update.py:289
+#: sl/SL_Menu.py:805 update.py:289
 #, python-brace-format
 msgid "A new version ({version}) is available."
 msgstr ""
 
-#: sl/SL_Menu.py:698
+#: sl/SL_Menu.py:812
 msgid "Download the update and install it at the next start"
 msgstr ""
 
-#: sl/SL_Menu.py:699
+#: sl/SL_Menu.py:813
 msgid "Restart and install the update"
 msgstr ""
 
-#: sl/SL_Menu.py:706 sl/SL_Menu.py:717 update.py:324 update.py:453
+#: sl/SL_Menu.py:820 sl/SL_Menu.py:831 update.py:324 update.py:453
 msgid "Downloading update..."
 msgstr ""
 
-#: sl/SL_Menu.py:711
+#: sl/SL_Menu.py:825
 msgid ""
 "Update downloaded. It will be installed the next time you start the "
 "application."
 msgstr ""
 
-#: sl/SL_Menu.py:713 sl/SL_Menu.py:731
+#: sl/SL_Menu.py:827 sl/SL_Menu.py:845
 msgid "The update could not be downloaded."
 msgstr ""
 
-#: sl/SL_Menu.py:728 update.py:542 update.py:574 update.py:580 update.py:740
+#: sl/SL_Menu.py:842 update.py:542 update.py:574 update.py:580 update.py:740
 #, python-brace-format
 msgid "Error during update installation: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:767
+#: sl/SL_Menu.py:881
 #, python-brace-format
 msgid ""
 "{count} time entries were discarded because the task they belonged to had "
 "been deleted on another machine."
 msgstr ""
 
-#: sl/SL_Menu.py:794
+#: sl/SL_Menu.py:908
 #, python-brace-format
 msgid "Synchronisation is paused: {reason}"
 msgstr ""
 
-#: sl/SL_Menu.py:882
+#: sl/SL_Menu.py:996
 msgid "End-to-end encryption"
 msgstr ""
 
-#: sl/SL_Menu.py:885
+#: sl/SL_Menu.py:999
 msgid ""
 "Encryption is unavailable because the 'cryptography' package is missing. "
 "Synchronisation itself is unaffected."
 msgstr ""
 
-#: sl/SL_Menu.py:898
+#: sl/SL_Menu.py:1012
 msgid ""
 "On for everything from now on. What was synchronised before is still on the "
 "server in plain text: it goes as soon as this device has sent an encrypted "
 "summary, which happens by itself on one of the next few syncs."
 msgstr ""
 
-#: sl/SL_Menu.py:903
+#: sl/SL_Menu.py:1017
 msgid "On. The server stores only ciphertext it cannot read."
 msgstr ""
 
-#: sl/SL_Menu.py:904
+#: sl/SL_Menu.py:1018
 #, python-brace-format
 msgid "Key fingerprint: {fingerprint}"
 msgstr ""
 
-#: sl/SL_Menu.py:906
+#: sl/SL_Menu.py:1020
 msgid ""
 "This must read the same on every device of this account, unless the "
 "passphrase has just been changed on one of them."
 msgstr ""
 
-#: sl/SL_Menu.py:917
+#: sl/SL_Menu.py:1031
 msgid ""
 "Sign in above first. Encryption is tied to the account, so it cannot be set "
 "up before this device knows which one it is."
 msgstr ""
 
-#: sl/SL_Menu.py:922
+#: sl/SL_Menu.py:1036
 msgid ""
 "Encryption is switched on for this account, but the settings carry no salt "
 "to derive the key from. Copy config.json from the device that has it, or "
@@ -116,1211 +129,1203 @@ msgid ""
 "already on the server unreadable."
 msgstr ""
 
-#: sl/SL_Menu.py:931
+#: sl/SL_Menu.py:1045
 msgid ""
 "On for this account, but this device does not have the key yet. Nothing is "
 "being synchronised until you enter the passphrase."
 msgstr ""
 
-#: sl/SL_Menu.py:935
+#: sl/SL_Menu.py:1049
 msgid ""
 "The key stored here does not belong to these settings - the salt or the "
 "account has changed since it was made. Enter the passphrase again."
 msgstr ""
 
-#: sl/SL_Menu.py:939 sl/SL_Menu.py:991
+#: sl/SL_Menu.py:1053 sl/SL_Menu.py:1105
 msgid "Passphrase"
 msgstr ""
 
-#: sl/SL_Menu.py:941
+#: sl/SL_Menu.py:1055
 msgid "Unlock this device"
 msgstr ""
 
-#: sl/SL_Menu.py:943
+#: sl/SL_Menu.py:1057
 msgid "Please enter the passphrase."
 msgstr ""
 
-#: sl/SL_Menu.py:945 sl/SL_Menu.py:1009 sl/SL_Menu.py:1047
+#: sl/SL_Menu.py:1059 sl/SL_Menu.py:1123 sl/SL_Menu.py:1161
 msgid "Deriving the key..."
 msgstr ""
 
-#: sl/SL_Menu.py:952
+#: sl/SL_Menu.py:1066
 msgid "Key stored. Check that the fingerprint matches your other device."
 msgstr ""
 
-#: sl/SL_Menu.py:964
+#: sl/SL_Menu.py:1078
 msgid ""
 "Off. This account has been encrypted before, so switching it back on uses "
 "the same passphrase as then - nothing is asked for again. What is on the "
 "server from the meantime was sent unencrypted."
 msgstr ""
 
-#: sl/SL_Menu.py:968
+#: sl/SL_Menu.py:1082
 msgid "Switch encryption back on"
 msgstr ""
 
-#: sl/SL_Menu.py:973
+#: sl/SL_Menu.py:1087
 msgid "Encryption is on again."
 msgstr ""
 
-#: sl/SL_Menu.py:975
+#: sl/SL_Menu.py:1089
 msgid ""
 "Encryption is on again. This device no longer has the key - enter the "
 "passphrase."
 msgstr ""
 
-#: sl/SL_Menu.py:984
+#: sl/SL_Menu.py:1098
 msgid ""
 "Project and task names, notes and times are stored on the sync server in "
 "plain text. Switching this on seals them on this device first, so the server "
 "only ever holds ciphertext."
 msgstr ""
 
-#: sl/SL_Menu.py:987
+#: sl/SL_Menu.py:1101
 msgid ""
 "The passphrase is not your account password, and it is never sent to the "
 "server. Nobody can recover it for you: if it is lost, so is everything the "
 "server holds."
 msgstr ""
 
-#: sl/SL_Menu.py:992
+#: sl/SL_Menu.py:1106
 msgid "Repeat the passphrase"
 msgstr ""
 
-#: sl/SL_Menu.py:994
+#: sl/SL_Menu.py:1108
 msgid ""
 "Update your other devices and the sync server first. An older version does "
 "not recognise encrypted data: the server refuses it outright, and an older "
 "device would quietly stop receiving anything."
 msgstr ""
 
-#: sl/SL_Menu.py:998
+#: sl/SL_Menu.py:1112
 msgid ""
 "Your other devices then need this same passphrase, and the config.json from "
 "this one - it carries the salt."
 msgstr ""
 
-#: sl/SL_Menu.py:1000
+#: sl/SL_Menu.py:1114
 msgid "Switch encryption on"
 msgstr ""
 
-#: sl/SL_Menu.py:1002 tt/sync_messages.py:154
+#: sl/SL_Menu.py:1116 tt/sync_messages.py:154
 msgid "Please enter a passphrase."
 msgstr ""
 
-#: sl/SL_Menu.py:1007 sl/SL_Menu.py:1080
+#: sl/SL_Menu.py:1121 sl/SL_Menu.py:1194
 msgid "The two passphrases are not the same."
 msgstr ""
 
-#: sl/SL_Menu.py:1013
+#: sl/SL_Menu.py:1127
 msgid ""
 "Encryption is on. Write the passphrase down somewhere safe - it cannot be "
 "recovered."
 msgstr ""
 
-#: sl/SL_Menu.py:1041 sl/SL_Menu.py:1072
+#: sl/SL_Menu.py:1155 sl/SL_Menu.py:1186
 msgid "New passphrase"
 msgstr ""
 
-#: sl/SL_Menu.py:1043
+#: sl/SL_Menu.py:1157
 msgid "Add this passphrase"
 msgstr ""
 
-#: sl/SL_Menu.py:1051
+#: sl/SL_Menu.py:1165
 msgid ""
 "Key added. The older one is kept, so what was synchronised before stays "
 "readable."
 msgstr ""
 
-#: sl/SL_Menu.py:1067
+#: sl/SL_Menu.py:1181
 msgid "Change the passphrase"
 msgstr ""
 
-#: sl/SL_Menu.py:1068
+#: sl/SL_Menu.py:1182
 msgid ""
 "The new one has to reach your other devices as well. Until it does, they "
 "stop synchronising and say so - nothing is lost, and the old passphrase is "
 "not needed again."
 msgstr ""
 
-#: sl/SL_Menu.py:1074
+#: sl/SL_Menu.py:1188
 msgid "Repeat the new passphrase"
 msgstr ""
 
-#: sl/SL_Menu.py:1076
+#: sl/SL_Menu.py:1190
 msgid "Change it"
 msgstr ""
 
-#: sl/SL_Menu.py:1082
+#: sl/SL_Menu.py:1196
 msgid "Sealing everything with the new key..."
 msgstr ""
 
-#: sl/SL_Menu.py:1086
+#: sl/SL_Menu.py:1200
 #, python-brace-format
 msgid ""
 "The passphrase has been changed. Its fingerprint is {fingerprint} - enter "
 "the new passphrase on your other devices and check that theirs matches."
 msgstr ""
 
-#: sl/SL_Menu.py:1110
+#: sl/SL_Menu.py:1224
 msgid "Switch off"
 msgstr ""
 
-#: sl/SL_Menu.py:1112
+#: sl/SL_Menu.py:1226
 msgid ""
 "Encryption off. New changes are sent unencrypted; the key is kept so what is "
 "already on the server stays readable."
 msgstr ""
 
-#: sl/SL_Menu.py:1117
+#: sl/SL_Menu.py:1231
 msgid "Forget key"
 msgstr ""
 
-#: sl/SL_Menu.py:1121
+#: sl/SL_Menu.py:1235
 msgid ""
 "Forgetting the key on this device cannot be undone. Without the passphrase, "
 "everything this account has on the server becomes unreadable here."
 msgstr ""
 
-#: sl/SL_Menu.py:1126
+#: sl/SL_Menu.py:1240
 msgid "Yes, forget it"
 msgstr ""
 
-#: sl/SL_Menu.py:1130
+#: sl/SL_Menu.py:1244
 msgid "The key has been removed from this device."
 msgstr ""
 
-#: sl/SL_Menu.py:1133
+#: sl/SL_Menu.py:1247
 msgid "No, keep it"
 msgstr ""
 
-#: sl/SL_Menu.py:1163
+#: sl/SL_Menu.py:1285
 msgid "New"
 msgstr ""
 
-#: sl/SL_Menu.py:1164
+#: sl/SL_Menu.py:1286
 msgid "New Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1167
+#: sl/SL_Menu.py:1287
 msgid "New Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1172
+#: sl/SL_Menu.py:1290
 msgid "Project & Task Management"
 msgstr ""
 
-#: sl/SL_Menu.py:1173 sl/SL_Menu.py:3163
+#: sl/SL_Menu.py:1291 sl/SL_Menu.py:3217
 msgid "Main Project Management"
 msgstr ""
 
-#: sl/SL_Menu.py:1174 sl/SL_Menu.py:3179 sl/SL_Menu.py:3954
+#: sl/SL_Menu.py:1292 sl/SL_Menu.py:3233 sl/SL_Menu.py:4007
 msgid "Add Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1177 sl/SL_Menu.py:3182 sl/SL_Menu.py:4345
+#: sl/SL_Menu.py:1293 sl/SL_Menu.py:3236 sl/SL_Menu.py:4393
 msgid "List Projects"
 msgstr ""
 
-#: sl/SL_Menu.py:1180 sl/SL_Menu.py:3185 sl/SL_Menu.py:4360
+#: sl/SL_Menu.py:1294 sl/SL_Menu.py:3239 sl/SL_Menu.py:4408
 msgid "Rename Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1183 sl/SL_Menu.py:3188 sl/SL_Menu.py:4475 sl/SL_Menu.py:4488
+#: sl/SL_Menu.py:1295 sl/SL_Menu.py:3242 sl/SL_Menu.py:4521 sl/SL_Menu.py:4534
 msgid "Close Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1186 sl/SL_Menu.py:3191 sl/SL_Menu.py:4505 sl/SL_Menu.py:4518
+#: sl/SL_Menu.py:1296 sl/SL_Menu.py:3245 sl/SL_Menu.py:4550 sl/SL_Menu.py:4563
 msgid "Re-open Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1189 sl/SL_Menu.py:3194 sl/SL_Menu.py:4535 sl/SL_Menu.py:4549
+#: sl/SL_Menu.py:1297 sl/SL_Menu.py:3248 sl/SL_Menu.py:4579 sl/SL_Menu.py:4593
 msgid "Delete Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1192 sl/SL_Menu.py:3197 sl/SL_Menu.py:4566
+#: sl/SL_Menu.py:1298 sl/SL_Menu.py:3251 sl/SL_Menu.py:4609
 msgid "List Inactive Projects"
 msgstr ""
 
-#: sl/SL_Menu.py:1195 sl/SL_Menu.py:3200
+#: sl/SL_Menu.py:1299 sl/SL_Menu.py:3254
 msgid "Demote Project to Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1198 sl/SL_Menu.py:3203 sl/SL_Menu.py:4628
+#: sl/SL_Menu.py:1300 sl/SL_Menu.py:3257 sl/SL_Menu.py:4670
 msgid "List Completed Projects"
 msgstr ""
 
-#: sl/SL_Menu.py:1202 sl/SL_Menu.py:3165 sl/SL_Menu.py:3216
+#: sl/SL_Menu.py:1302 sl/SL_Menu.py:3219 sl/SL_Menu.py:3270
 msgid "Task Management"
 msgstr ""
 
-#: sl/SL_Menu.py:1203 sl/SL_Menu.py:3218 sl/SL_Menu.py:4646 sl/SL_Menu.py:4949
-#: sl/SL_Menu.py:4957
+#: sl/SL_Menu.py:1303 sl/SL_Menu.py:3272 sl/SL_Menu.py:4688 sl/SL_Menu.py:4989
+#: sl/SL_Menu.py:4997
 msgid "Add Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1206 sl/SL_Menu.py:3221 sl/SL_Menu.py:4395
+#: sl/SL_Menu.py:1304 sl/SL_Menu.py:3275 sl/SL_Menu.py:4442
 msgid "List Tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1209 sl/SL_Menu.py:3224 sl/SL_Menu.py:4428
+#: sl/SL_Menu.py:1305 sl/SL_Menu.py:3278 sl/SL_Menu.py:4475
 msgid "Rename Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1212 sl/SL_Menu.py:3227 sl/SL_Menu.py:3969 sl/SL_Menu.py:3995
-#: sl/SL_Menu.py:4186
+#: sl/SL_Menu.py:1306 sl/SL_Menu.py:3281 sl/SL_Menu.py:4020 sl/SL_Menu.py:4046
+#: sl/SL_Menu.py:4233
 msgid "Close Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1215 sl/SL_Menu.py:3230 sl/SL_Menu.py:4014 sl/SL_Menu.py:4040
+#: sl/SL_Menu.py:1307 sl/SL_Menu.py:3284 sl/SL_Menu.py:4064 sl/SL_Menu.py:4090
 msgid "Re-open Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1218 sl/SL_Menu.py:3233 sl/SL_Menu.py:4059 sl/SL_Menu.py:4086
+#: sl/SL_Menu.py:1308 sl/SL_Menu.py:3287 sl/SL_Menu.py:4108 sl/SL_Menu.py:4135
 msgid "Delete Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1221 sl/SL_Menu.py:3236 sl/SL_Menu.py:4105 sl/SL_Menu.py:4141
+#: sl/SL_Menu.py:1309 sl/SL_Menu.py:3290 sl/SL_Menu.py:4153 sl/SL_Menu.py:4189
 msgid "Move Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1224 sl/SL_Menu.py:3239 sl/SL_Menu.py:4160
+#: sl/SL_Menu.py:1310 sl/SL_Menu.py:3293 sl/SL_Menu.py:4207
 msgid "List Inactive Tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1227 sl/SL_Menu.py:3242 sl/SL_Menu.py:4237
+#: sl/SL_Menu.py:1311 sl/SL_Menu.py:3296 sl/SL_Menu.py:4287
 msgid "List All Closed Tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1230 sl/SL_Menu.py:1506 sl/SL_Menu.py:1613 sl/SL_Menu.py:2903
-#: sl/SL_Menu.py:3245 sl/SL_Menu.py:4990 sl/SL_Menu.py:5010 sl/SL_Menu.py:5088
+#: sl/SL_Menu.py:1312 sl/SL_Menu.py:1559 sl/SL_Menu.py:1680 sl/SL_Menu.py:2968
+#: sl/SL_Menu.py:3299 sl/SL_Menu.py:5029 sl/SL_Menu.py:5048 sl/SL_Menu.py:5126
 msgid "Edit Task"
 msgstr ""
 
-#: sl/SL_Menu.py:1233 sl/SL_Menu.py:3248 sl/SL_Menu.py:4255
+#: sl/SL_Menu.py:1313 sl/SL_Menu.py:3302 sl/SL_Menu.py:4305
 msgid "Delete All Closed Tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1236 sl/SL_Menu.py:3251 sl/SL_Menu.py:4297
+#: sl/SL_Menu.py:1314 sl/SL_Menu.py:3305 sl/SL_Menu.py:4346
 msgid "Promote Task to Project"
 msgstr ""
 
-#: sl/SL_Menu.py:1241 sl/SL_Menu.py:2945
+#: sl/SL_Menu.py:1317 sl/SL_Menu.py:3001
 msgid "E-Mail Task Assignment"
 msgstr ""
 
-#: sl/SL_Menu.py:1246 sl/SL_Menu.py:1502 sl/SL_Menu.py:1609 sl/SL_Menu.py:2899
+#: sl/SL_Menu.py:1320 sl/SL_Menu.py:1555 sl/SL_Menu.py:1676 sl/SL_Menu.py:2964
 msgid "Start work on task"
 msgstr ""
 
-#: sl/SL_Menu.py:1251
+#: sl/SL_Menu.py:1323
 msgid "Stop current work"
 msgstr ""
 
-#: sl/SL_Menu.py:1253
-msgid "Work session stopped successfully."
-msgstr ""
-
-#: sl/SL_Menu.py:1255
-msgid "No active work session to stop."
-msgstr ""
-
-#: sl/SL_Menu.py:1259 sl/SL_Menu.py:3264
+#: sl/SL_Menu.py:1327 sl/SL_Menu.py:3318
 msgid "Reporting"
 msgstr ""
 
-#: sl/SL_Menu.py:1260 sl/SL_Menu.py:3267
+#: sl/SL_Menu.py:1328 sl/SL_Menu.py:3321
 msgid "Daily Report (Today)"
 msgstr ""
 
-#: sl/SL_Menu.py:1265 sl/SL_Menu.py:3273 sl/SL_Menu.py:5244
+#: sl/SL_Menu.py:1330 sl/SL_Menu.py:3326 sl/SL_Menu.py:5280
 msgid "Daily Report (Specific Day)"
 msgstr ""
 
-#: sl/SL_Menu.py:1268 sl/SL_Menu.py:3276 sl/SL_Menu.py:5263
+#: sl/SL_Menu.py:1331 sl/SL_Menu.py:3329 sl/SL_Menu.py:5298
 msgid "Date Range Report"
 msgstr ""
 
-#: sl/SL_Menu.py:1271 sl/SL_Menu.py:3279 sl/SL_Menu.py:5290 sl/SL_Menu.py:5321
+#: sl/SL_Menu.py:1332 sl/SL_Menu.py:3332 sl/SL_Menu.py:5324 sl/SL_Menu.py:5353
 msgid "Detailed Task Report"
 msgstr ""
 
-#: sl/SL_Menu.py:1274 sl/SL_Menu.py:3282 sl/SL_Menu.py:5349
+#: sl/SL_Menu.py:1333 sl/SL_Menu.py:3335 sl/SL_Menu.py:5380
 msgid "Detailed Project Report"
 msgstr ""
 
-#: sl/SL_Menu.py:1277 sl/SL_Menu.py:3285 sl/SL_Menu.py:5376
+#: sl/SL_Menu.py:1334 sl/SL_Menu.py:3338 sl/SL_Menu.py:5406
 msgid "Detailed Daily Report"
 msgstr ""
 
-#: sl/SL_Menu.py:1282 sl/SL_Menu.py:3302
+#: sl/SL_Menu.py:1337 sl/SL_Menu.py:3355
 msgid "Settings"
 msgstr ""
 
-#: sl/SL_Menu.py:1298
+#: sl/SL_Menu.py:1351
 msgid "Today's Tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1299
+#: sl/SL_Menu.py:1352
 msgid "Task Planning"
 msgstr ""
 
-#: sl/SL_Menu.py:1300
+#: sl/SL_Menu.py:1353
 msgid "Calendar"
 msgstr ""
 
-#: sl/SL_Menu.py:1411 sl/SL_Menu.py:1431 sl/SL_Menu.py:1513 sl/SL_Menu.py:1620
-#: sl/SL_Menu.py:2275 sl/SL_Menu.py:3095 sl/SL_Menu.py:4858
+#: sl/SL_Menu.py:1464 sl/SL_Menu.py:1484 sl/SL_Menu.py:1566 sl/SL_Menu.py:1687
+#: sl/SL_Menu.py:2342 sl/SL_Menu.py:3151 sl/SL_Menu.py:4899
 msgid "Today"
 msgstr ""
 
-#: sl/SL_Menu.py:1412 sl/SL_Menu.py:1432
+#: sl/SL_Menu.py:1465 sl/SL_Menu.py:1485
 msgid "Tomorrow"
 msgstr ""
 
-#: sl/SL_Menu.py:1413 sl/SL_Menu.py:1433
+#: sl/SL_Menu.py:1466 sl/SL_Menu.py:1486
 msgid "Weekly overview"
 msgstr ""
 
-#: sl/SL_Menu.py:1414 sl/SL_Menu.py:1434
+#: sl/SL_Menu.py:1467 sl/SL_Menu.py:1487
 msgid "Overdue tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1415 sl/SL_Menu.py:1435
+#: sl/SL_Menu.py:1468 sl/SL_Menu.py:1488
 msgid "Unplanned tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1416
+#: sl/SL_Menu.py:1469
 msgid "All"
 msgstr ""
 
-#: sl/SL_Menu.py:1423
+#: sl/SL_Menu.py:1476
 msgid "Filter"
 msgstr ""
 
-#: sl/SL_Menu.py:1450
+#: sl/SL_Menu.py:1503
 msgid "Tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Monday"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Tuesday"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Wednesday"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Thursday"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Friday"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Saturday"
 msgstr ""
 
-#: sl/SL_Menu.py:1466 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
+#: sl/SL_Menu.py:1519 tt/TimeTracker.py:2780 tt/TimeTracker.py:2887
 msgid "Sunday"
 msgstr ""
 
-#: sl/SL_Menu.py:1523 sl/SL_Menu.py:1632 sl/SL_Menu.py:2728 sl/SL_Menu.py:2910
-#: sl/SL_Menu.py:4868
+#: sl/SL_Menu.py:1576 sl/SL_Menu.py:1699 sl/SL_Menu.py:2799 sl/SL_Menu.py:2975
+#: sl/SL_Menu.py:4909
 msgid "Done"
 msgstr ""
 
-#: sl/SL_Menu.py:1602 sl/SL_Menu.py:2883
+#: sl/SL_Menu.py:1669 sl/SL_Menu.py:2945
 msgid "Due"
 msgstr ""
 
-#: sl/SL_Menu.py:1656
+#: sl/SL_Menu.py:1723
 msgid "No tasks found."
 msgstr ""
 
-#: sl/SL_Menu.py:1664
+#: sl/SL_Menu.py:1731
 msgid "January"
 msgstr ""
 
-#: sl/SL_Menu.py:1664
+#: sl/SL_Menu.py:1731
 msgid "February"
 msgstr ""
 
-#: sl/SL_Menu.py:1664
+#: sl/SL_Menu.py:1731
 msgid "March"
 msgstr ""
 
-#: sl/SL_Menu.py:1664
+#: sl/SL_Menu.py:1731
 msgid "April"
 msgstr ""
 
-#: sl/SL_Menu.py:1664
+#: sl/SL_Menu.py:1731
 msgid "May"
 msgstr ""
 
-#: sl/SL_Menu.py:1665
+#: sl/SL_Menu.py:1732
 msgid "June"
 msgstr ""
 
-#: sl/SL_Menu.py:1665
+#: sl/SL_Menu.py:1732
 msgid "July"
 msgstr ""
 
-#: sl/SL_Menu.py:1665
+#: sl/SL_Menu.py:1732
 msgid "August"
 msgstr ""
 
-#: sl/SL_Menu.py:1665
+#: sl/SL_Menu.py:1732
 msgid "September"
 msgstr ""
 
-#: sl/SL_Menu.py:1665
+#: sl/SL_Menu.py:1732
 msgid "October"
 msgstr ""
 
-#: sl/SL_Menu.py:1666
+#: sl/SL_Menu.py:1733
 msgid "November"
 msgstr ""
 
-#: sl/SL_Menu.py:1666
+#: sl/SL_Menu.py:1733
 msgid "December"
 msgstr ""
 
-#: sl/SL_Menu.py:1677
+#: sl/SL_Menu.py:1744
 msgid "Mon"
 msgstr ""
 
-#: sl/SL_Menu.py:1677
+#: sl/SL_Menu.py:1744
 msgid "Tue"
 msgstr ""
 
-#: sl/SL_Menu.py:1677
+#: sl/SL_Menu.py:1744
 msgid "Wed"
 msgstr ""
 
-#: sl/SL_Menu.py:1677
+#: sl/SL_Menu.py:1744
 msgid "Thu"
 msgstr ""
 
-#: sl/SL_Menu.py:1677
+#: sl/SL_Menu.py:1744
 msgid "Fri"
 msgstr ""
 
-#: sl/SL_Menu.py:1677
+#: sl/SL_Menu.py:1744
 msgid "Sat"
 msgstr ""
 
-#: sl/SL_Menu.py:1678
+#: sl/SL_Menu.py:1745
 msgid "Sun"
 msgstr ""
 
-#: sl/SL_Menu.py:1718
+#: sl/SL_Menu.py:1785
 #, python-brace-format
 msgid "“{word}” cannot be added to the dictionary."
 msgstr ""
 
-#: sl/SL_Menu.py:1721
+#: sl/SL_Menu.py:1788
 #, python-brace-format
 msgid "The word could not be added to the dictionary: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:1737
+#: sl/SL_Menu.py:1804
 #, python-brace-format
 msgid ""
 "The dictionary {path} cannot be read, so the spell check is off: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:1746 sl/SL_Menu.py:2058
+#: sl/SL_Menu.py:1813 sl/SL_Menu.py:2125
 msgid "Add to dictionary"
 msgstr ""
 
-#: sl/SL_Menu.py:1746
+#: sl/SL_Menu.py:1813
 msgid "No suggestions"
 msgstr ""
 
-#: sl/SL_Menu.py:1772
+#: sl/SL_Menu.py:1839
 #, python-brace-format
 msgid "The dictionary could not be moved: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:1842 sl/SL_Menu.py:1946
+#: sl/SL_Menu.py:1909 sl/SL_Menu.py:2013
 #, python-brace-format
 msgid ""
 "“{name}” cannot be put into a note: a picture may have no more than {limit} "
 "MB."
 msgstr ""
 
-#: sl/SL_Menu.py:1843 sl/SL_Menu.py:1846 sl/SL_Menu.py:1974
+#: sl/SL_Menu.py:1910 sl/SL_Menu.py:1913 sl/SL_Menu.py:2041
 msgid "image"
 msgstr ""
 
-#: sl/SL_Menu.py:1845
+#: sl/SL_Menu.py:1912
 #, python-brace-format
 msgid "The picture “{name}” could not be read, and is not stored."
 msgstr ""
 
-#: sl/SL_Menu.py:1848
+#: sl/SL_Menu.py:1915
 #, python-brace-format
 msgid ""
 "“{name}” cannot be put into a note: only pictures in PNG, JPEG, GIF or WebP "
 "can."
 msgstr ""
 
-#: sl/SL_Menu.py:1850
+#: sl/SL_Menu.py:1917
 msgid ""
 "What was pasted cannot be put into a note: only pictures in PNG, JPEG, GIF "
 "or WebP can."
 msgstr ""
 
-#: sl/SL_Menu.py:1859
+#: sl/SL_Menu.py:1926
 msgid ""
 "Its reference in the note leads nowhere: remove it, or paste the picture "
 "again."
 msgstr ""
 
-#: sl/SL_Menu.py:1920
+#: sl/SL_Menu.py:1987
 msgid ""
 "Pictures pasted into a note did not arrive whole, and are not stored yet. "
 "The note's editor sends them once more by itself; should their references "
 "still lead nowhere, paste the pictures again."
 msgstr ""
 
-#: sl/SL_Menu.py:1949
+#: sl/SL_Menu.py:2016
 #, python-brace-format
 msgid "A different picture is stored as “{name}” already."
 msgstr ""
 
-#: sl/SL_Menu.py:1952
+#: sl/SL_Menu.py:2019
 #, python-brace-format
 msgid "“{name}” is not stored: it is not a picture in PNG, JPEG, GIF or WebP."
 msgstr ""
 
-#: sl/SL_Menu.py:1955
+#: sl/SL_Menu.py:2022
 #, python-brace-format
 msgid "The picture “{name}” could not be stored: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:1980
+#: sl/SL_Menu.py:2047
 #, python-brace-format
 msgid "The picture {name} is not on this computer."
 msgstr ""
 
-#: sl/SL_Menu.py:1990
+#: sl/SL_Menu.py:2057
 #, python-brace-format
 msgid "The picture {name} is too large to be shown here."
 msgstr ""
 
-#: sl/SL_Menu.py:2005
+#: sl/SL_Menu.py:2072
 #, python-brace-format
 msgid "The pictures in the notes could not all be moved: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:2008
+#: sl/SL_Menu.py:2075
 #, python-brace-format
 msgid ""
 "These pictures stayed in {folder}, because {target} holds different ones of "
 "the same name: {names}"
 msgstr ""
 
-#: sl/SL_Menu.py:2065
+#: sl/SL_Menu.py:2132
 msgid "Picture"
 msgstr ""
 
-#: sl/SL_Menu.py:2262
+#: sl/SL_Menu.py:2329
 msgid "Previous month"
 msgstr ""
 
-#: sl/SL_Menu.py:2269
+#: sl/SL_Menu.py:2336
 msgid "Next month"
 msgstr ""
 
-#: sl/SL_Menu.py:2579
+#: sl/SL_Menu.py:2646
 #, python-brace-format
 msgid "{shown} of {total} tasks shown"
 msgstr ""
 
-#: sl/SL_Menu.py:2580
+#: sl/SL_Menu.py:2647
 msgid "Show more"
 msgstr ""
 
-#: sl/SL_Menu.py:2702 sl/SL_Menu.py:5222
+#: sl/SL_Menu.py:2769 sl/SL_Menu.py:5258
 msgid "Current Active Work"
 msgstr ""
 
-#: sl/SL_Menu.py:2704 sl/SL_Menu.py:5235
+#: sl/SL_Menu.py:2771 sl/SL_Menu.py:5271
 msgid "No active work session."
 msgstr ""
 
-#: sl/SL_Menu.py:2724
+#: sl/SL_Menu.py:2791
 #, python-brace-format
 msgid "{done} of {total} tasks done"
 msgstr ""
 
-#: sl/SL_Menu.py:2741
+#: sl/SL_Menu.py:2803
 msgid "Edit current task"
 msgstr ""
 
-#: sl/SL_Menu.py:2752
+#: sl/SL_Menu.py:2814
 msgid "Show current work"
 msgstr ""
 
-#: sl/SL_Menu.py:2770
+#: sl/SL_Menu.py:2831
 msgid "Show only open tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:2785
+#: sl/SL_Menu.py:2846
 msgid "None"
 msgstr ""
 
-#: sl/SL_Menu.py:2786
+#: sl/SL_Menu.py:2847
 msgid "By priority"
 msgstr ""
 
-#: sl/SL_Menu.py:2787
+#: sl/SL_Menu.py:2848
 msgid "Alphabetically"
 msgstr ""
 
-#: sl/SL_Menu.py:2792
+#: sl/SL_Menu.py:2853
 msgid "Sort tasks"
 msgstr ""
 
-#: sl/SL_Menu.py:2893 sl/SL_Menu.py:4864
+#: sl/SL_Menu.py:2955 sl/SL_Menu.py:4905
 msgid "0 (lowest) to 9 (highest)"
 msgstr ""
 
-#: sl/SL_Menu.py:2932
+#: sl/SL_Menu.py:2988
 msgid "No open tasks for today."
 msgstr ""
 
-#: sl/SL_Menu.py:2934
+#: sl/SL_Menu.py:2990
 msgid "No tasks for today."
 msgstr ""
 
-#: sl/SL_Menu.py:2938
+#: sl/SL_Menu.py:2994
 msgid "Exit"
 msgstr ""
 
-#: sl/SL_Menu.py:2956
+#: sl/SL_Menu.py:3012
 msgid "Fetching emails..."
 msgstr ""
 
-#: sl/SL_Menu.py:2959
+#: sl/SL_Menu.py:3015
 #, python-brace-format
 msgid "Error fetching emails: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:2962
+#: sl/SL_Menu.py:3018
 #, python-brace-format
 msgid "{count} new tasks created from emails."
 msgstr ""
 
-#: sl/SL_Menu.py:2964
+#: sl/SL_Menu.py:3020
 msgid "No new emails found."
 msgstr ""
 
-#: sl/SL_Menu.py:2993
+#: sl/SL_Menu.py:3049
 #, python-brace-format
 msgid "{remaining} of {total} emails still to process"
 msgstr ""
 
-#: sl/SL_Menu.py:2998
+#: sl/SL_Menu.py:3054
 msgid "No unassigned email tasks available."
 msgstr ""
 
-#: sl/SL_Menu.py:3010
+#: sl/SL_Menu.py:3066
 msgid "Assign Project"
 msgstr ""
 
-#: sl/SL_Menu.py:3021
+#: sl/SL_Menu.py:3077
 msgid "Are you sure you want to delete this task?"
 msgstr ""
 
-#: sl/SL_Menu.py:3024
+#: sl/SL_Menu.py:3080
 msgid "Yes, delete"
 msgstr ""
 
-#: sl/SL_Menu.py:3029
+#: sl/SL_Menu.py:3085
 msgid "No, cancel"
 msgstr ""
 
-#: sl/SL_Menu.py:3036
+#: sl/SL_Menu.py:3092
 msgid "Delete"
 msgstr ""
 
-#: sl/SL_Menu.py:3040
+#: sl/SL_Menu.py:3096
 msgid "Edit Details"
 msgstr ""
 
-#: sl/SL_Menu.py:3067 sl/SL_Menu.py:4833
+#: sl/SL_Menu.py:3123 sl/SL_Menu.py:4874
 msgid "Task Name"
 msgstr ""
 
-#: sl/SL_Menu.py:3080 sl/SL_Menu.py:4847
+#: sl/SL_Menu.py:3136 sl/SL_Menu.py:4888
 msgid "Due Date"
 msgstr ""
 
-#: sl/SL_Menu.py:3091 sl/SL_Menu.py:4844 sl/SL_Menu.py:4850
+#: sl/SL_Menu.py:3147 sl/SL_Menu.py:4885 sl/SL_Menu.py:4891
 msgid "Clear"
 msgstr ""
 
-#: sl/SL_Menu.py:3098 sl/SL_Menu.py:4905
+#: sl/SL_Menu.py:3154 sl/SL_Menu.py:4946
 msgid "Notes (Markdown)"
 msgstr ""
 
-#: sl/SL_Menu.py:3124
+#: sl/SL_Menu.py:3180
 msgid "Task details updated successfully."
 msgstr ""
 
-#: sl/SL_Menu.py:3131
+#: sl/SL_Menu.py:3187
 msgid "Error updating task details."
 msgstr ""
 
-#: sl/SL_Menu.py:3152 sl/SL_Menu.py:3170 sl/SL_Menu.py:3209 sl/SL_Menu.py:3257
-#: sl/SL_Menu.py:3291 sl/SL_Menu.py:3899 sl/SL_Menu.py:3974 sl/SL_Menu.py:3985
-#: sl/SL_Menu.py:4019 sl/SL_Menu.py:4030 sl/SL_Menu.py:4064 sl/SL_Menu.py:4075
-#: sl/SL_Menu.py:4110 sl/SL_Menu.py:4121 sl/SL_Menu.py:4129 sl/SL_Menu.py:4193
-#: sl/SL_Menu.py:4248 sl/SL_Menu.py:4270 sl/SL_Menu.py:4302 sl/SL_Menu.py:4313
-#: sl/SL_Menu.py:4353 sl/SL_Menu.py:4365 sl/SL_Menu.py:4400 sl/SL_Menu.py:4421
-#: sl/SL_Menu.py:4433 sl/SL_Menu.py:4444 sl/SL_Menu.py:4480 sl/SL_Menu.py:4510
-#: sl/SL_Menu.py:4540 sl/SL_Menu.py:4580 sl/SL_Menu.py:4592 sl/SL_Menu.py:4639
-#: sl/SL_Menu.py:4651 sl/SL_Menu.py:4995 sl/SL_Menu.py:5014 sl/SL_Menu.py:5027
-#: sl/SL_Menu.py:5079 sl/SL_Menu.py:5183 sl/SL_Menu.py:5193 sl/SL_Menu.py:5237
-#: sl/SL_Menu.py:5256 sl/SL_Menu.py:5283 sl/SL_Menu.py:5295 sl/SL_Menu.py:5307
-#: sl/SL_Menu.py:5326 sl/SL_Menu.py:5342 sl/SL_Menu.py:5354 sl/SL_Menu.py:5369
-#: sl/SL_Menu.py:5388 sl/SL_Menu.py:5429
+#: sl/SL_Menu.py:3208 sl/SL_Menu.py:3224 sl/SL_Menu.py:3263 sl/SL_Menu.py:3311
+#: sl/SL_Menu.py:3344 sl/SL_Menu.py:3952 sl/SL_Menu.py:4025 sl/SL_Menu.py:4036
+#: sl/SL_Menu.py:4069 sl/SL_Menu.py:4080 sl/SL_Menu.py:4113 sl/SL_Menu.py:4124
+#: sl/SL_Menu.py:4158 sl/SL_Menu.py:4169 sl/SL_Menu.py:4177 sl/SL_Menu.py:4240
+#: sl/SL_Menu.py:4298 sl/SL_Menu.py:4320 sl/SL_Menu.py:4351 sl/SL_Menu.py:4362
+#: sl/SL_Menu.py:4401 sl/SL_Menu.py:4413 sl/SL_Menu.py:4447 sl/SL_Menu.py:4468
+#: sl/SL_Menu.py:4480 sl/SL_Menu.py:4491 sl/SL_Menu.py:4526 sl/SL_Menu.py:4555
+#: sl/SL_Menu.py:4584 sl/SL_Menu.py:4623 sl/SL_Menu.py:4635 sl/SL_Menu.py:4681
+#: sl/SL_Menu.py:4693 sl/SL_Menu.py:5034 sl/SL_Menu.py:5052 sl/SL_Menu.py:5065
+#: sl/SL_Menu.py:5116 sl/SL_Menu.py:5220 sl/SL_Menu.py:5230 sl/SL_Menu.py:5273
+#: sl/SL_Menu.py:5291 sl/SL_Menu.py:5317 sl/SL_Menu.py:5329 sl/SL_Menu.py:5340
+#: sl/SL_Menu.py:5358 sl/SL_Menu.py:5373 sl/SL_Menu.py:5385 sl/SL_Menu.py:5399
+#: sl/SL_Menu.py:5417 sl/SL_Menu.py:5458
 msgid "Back"
 msgstr ""
 
-#: sl/SL_Menu.py:3161 sl/SL_Menu.py:3177
+#: sl/SL_Menu.py:3215 sl/SL_Menu.py:3231
 msgid "Project Management"
 msgstr ""
 
-#: sl/SL_Menu.py:3305
+#: sl/SL_Menu.py:3358
 msgid "Change Language"
 msgstr ""
 
-#: sl/SL_Menu.py:3323
+#: sl/SL_Menu.py:3376
 msgid "Select Language"
 msgstr ""
 
-#: sl/SL_Menu.py:3324 sl/SL_Menu.py:3395 sl/SL_Menu.py:3443 sl/SL_Menu.py:3456
-#: sl/SL_Menu.py:3476 sl/SL_Menu.py:3514 sl/SL_Menu.py:3537 sl/SL_Menu.py:3564
-#: sl/SL_Menu.py:3586 sl/SL_Menu.py:3638 sl/SL_Menu.py:3694
+#: sl/SL_Menu.py:3377 sl/SL_Menu.py:3448 sl/SL_Menu.py:3496 sl/SL_Menu.py:3509
+#: sl/SL_Menu.py:3529 sl/SL_Menu.py:3567 sl/SL_Menu.py:3590 sl/SL_Menu.py:3617
+#: sl/SL_Menu.py:3639 sl/SL_Menu.py:3691 sl/SL_Menu.py:3747
 msgid "Save"
 msgstr ""
 
-#: sl/SL_Menu.py:3330
+#: sl/SL_Menu.py:3383
 msgid ""
 "Language changed. Please restart the application for the changes to take "
 "effect."
 msgstr ""
 
-#: sl/SL_Menu.py:3333 sl/SL_Menu.py:3351
+#: sl/SL_Menu.py:3386 sl/SL_Menu.py:3404
 msgid "Restore Previous Version"
 msgstr ""
 
-#: sl/SL_Menu.py:3336
+#: sl/SL_Menu.py:3389
 msgid "The 'update' module is not available. This feature is disabled."
 msgstr ""
 
-#: sl/SL_Menu.py:3346 sl/SL_Menu.py:3361
+#: sl/SL_Menu.py:3399 sl/SL_Menu.py:3414
 #, python-brace-format
 msgid "No previous version backup '{filename}' found."
 msgstr ""
 
-#: sl/SL_Menu.py:3349
+#: sl/SL_Menu.py:3402
 msgid ""
 "This will put the previous version back in place. It takes effect the next "
 "time you start the application."
 msgstr ""
 
-#: sl/SL_Menu.py:3356
+#: sl/SL_Menu.py:3409
 msgid "Previous version restored. Please restart the application."
 msgstr ""
 
-#: sl/SL_Menu.py:3357 sl/SL_Menu.py:3375
+#: sl/SL_Menu.py:3410 sl/SL_Menu.py:3428
 msgid "The previous version could not be restored."
 msgstr ""
 
-#: sl/SL_Menu.py:3363
+#: sl/SL_Menu.py:3416
 msgid ""
 "This will restore the application to the previously backed-up version. The "
 "application will then restart. You may need to manually refresh your browser "
 "if it does not reconnect automatically."
 msgstr ""
 
-#: sl/SL_Menu.py:3364
+#: sl/SL_Menu.py:3417
 msgid "Restore and Restart"
 msgstr ""
 
-#: sl/SL_Menu.py:3365
+#: sl/SL_Menu.py:3418
 msgid "Restoring and restarting..."
 msgstr ""
 
-#: sl/SL_Menu.py:3378
+#: sl/SL_Menu.py:3431
 msgid "Change Data Storage Location"
 msgstr ""
 
-#: sl/SL_Menu.py:3380
+#: sl/SL_Menu.py:3433
 msgid "Current data file"
 msgstr ""
 
-#: sl/SL_Menu.py:3383
+#: sl/SL_Menu.py:3436
 msgid "New Path for data file"
 msgstr ""
 
-#: sl/SL_Menu.py:3389
+#: sl/SL_Menu.py:3442
 msgid "Move existing data to the new location"
 msgstr ""
 
-#: sl/SL_Menu.py:3392
+#: sl/SL_Menu.py:3445
 msgid ""
 "If unchecked, the old data file will remain, and a new empty one might be "
 "created at the new location on restart."
 msgstr ""
 
-#: sl/SL_Menu.py:3399
+#: sl/SL_Menu.py:3452
 msgid "Please enter a new path."
 msgstr ""
 
-#: sl/SL_Menu.py:3407
+#: sl/SL_Menu.py:3460
 msgid ""
 "Error: For security, the data file must be located within the application "
 "directory."
 msgstr ""
 
-#: sl/SL_Menu.py:3411
+#: sl/SL_Menu.py:3464
 #, python-brace-format
 msgid "Error: The directory '{dir}' does not exist."
 msgstr ""
 
-#: sl/SL_Menu.py:3416
+#: sl/SL_Menu.py:3469
 msgid ""
 "Storage location updated. Please restart the application for the changes to "
 "take effect."
 msgstr ""
 
-#: sl/SL_Menu.py:3422
+#: sl/SL_Menu.py:3475
 msgid "Data moved successfully."
 msgstr ""
 
-#: sl/SL_Menu.py:3424
+#: sl/SL_Menu.py:3477
 #, python-brace-format
 msgid "Error moving data: {error}"
 msgstr ""
 
-#: sl/SL_Menu.py:3437
+#: sl/SL_Menu.py:3490
 msgid "Report Format"
 msgstr ""
 
-#: sl/SL_Menu.py:3442
+#: sl/SL_Menu.py:3495
 msgid "Select Format"
 msgstr ""
 
-#: sl/SL_Menu.py:3447
+#: sl/SL_Menu.py:3500
 msgid "Report format updated."
 msgstr ""
 
-#: sl/SL_Menu.py:3450
+#: sl/SL_Menu.py:3503
 msgid "Streamlit Port Settings"
 msgstr ""
 
-#: sl/SL_Menu.py:3452
+#: sl/SL_Menu.py:3505
 msgid "Current Streamlit Port"
 msgstr ""
 
-#: sl/SL_Menu.py:3455
+#: sl/SL_Menu.py:3508
 msgid "New Port"
 msgstr ""
 
-#: sl/SL_Menu.py:3460
+#: sl/SL_Menu.py:3513
 #, python-brace-format
 msgid "Port updated to {port}. Please restart Streamlit."
 msgstr ""
 
-#: sl/SL_Menu.py:3463
+#: sl/SL_Menu.py:3516
 msgid "Email Settings"
 msgstr ""
 
-#: sl/SL_Menu.py:3469
+#: sl/SL_Menu.py:3522
 msgid "Enable email import"
 msgstr ""
 
-#: sl/SL_Menu.py:3470
+#: sl/SL_Menu.py:3523
 msgid "IMAP Server"
 msgstr ""
 
-#: sl/SL_Menu.py:3471
+#: sl/SL_Menu.py:3524
 msgid "Port"
 msgstr ""
 
-#: sl/SL_Menu.py:3472 sl/SL_Menu.py:3814 sl/SL_Menu.py:3917
+#: sl/SL_Menu.py:3525 sl/SL_Menu.py:3867 sl/SL_Menu.py:3970
 msgid "Username"
 msgstr ""
 
-#: sl/SL_Menu.py:3473 sl/SL_Menu.py:3815 sl/SL_Menu.py:3920
+#: sl/SL_Menu.py:3526 sl/SL_Menu.py:3868 sl/SL_Menu.py:3973
 msgid "Password"
 msgstr ""
 
-#: sl/SL_Menu.py:3474
+#: sl/SL_Menu.py:3527
 msgid "Use SSL"
 msgstr ""
 
-#: sl/SL_Menu.py:3487
+#: sl/SL_Menu.py:3540
 msgid "Email settings saved."
 msgstr ""
 
-#: sl/SL_Menu.py:3490
+#: sl/SL_Menu.py:3543
 msgid "Change CSS Style"
 msgstr ""
 
-#: sl/SL_Menu.py:3492
+#: sl/SL_Menu.py:3545
 msgid "Current CSS file"
 msgstr ""
 
-#: sl/SL_Menu.py:3513
+#: sl/SL_Menu.py:3566
 msgid "Select CSS File"
 msgstr ""
 
-#: sl/SL_Menu.py:3519
+#: sl/SL_Menu.py:3572
 msgid ""
 "CSS style updated. Please restart the application for the changes to take "
 "effect."
 msgstr ""
 
-#: sl/SL_Menu.py:3522
+#: sl/SL_Menu.py:3575
 msgid "Change View Mode"
 msgstr ""
 
-#: sl/SL_Menu.py:3526
+#: sl/SL_Menu.py:3579
 msgid "App Window (Webview)"
 msgstr ""
 
-#: sl/SL_Menu.py:3526
+#: sl/SL_Menu.py:3579
 msgid "System Browser"
 msgstr ""
 
-#: sl/SL_Menu.py:3536
+#: sl/SL_Menu.py:3589
 msgid "Select View Mode"
 msgstr ""
 
-#: sl/SL_Menu.py:3543
+#: sl/SL_Menu.py:3596
 msgid ""
 "View mode updated. Please restart the application for the changes to take "
 "effect."
 msgstr ""
 
-#: sl/SL_Menu.py:3546
+#: sl/SL_Menu.py:3599
 msgid "Project Groups"
 msgstr ""
 
-#: sl/SL_Menu.py:3550
+#: sl/SL_Menu.py:3603
 msgid "Collapse project groups by default"
 msgstr ""
 
-#: sl/SL_Menu.py:3552
+#: sl/SL_Menu.py:3605
 msgid "When the number of tasks in a list exceeds"
 msgstr ""
 
-#: sl/SL_Menu.py:3560
+#: sl/SL_Menu.py:3613
 msgid ""
 "Applies to Today's Tasks and Task Planning. The group with the running task "
 "stays open, and a group you open or close yourself stays that way until the "
 "page is reloaded or the app is restarted."
 msgstr ""
 
-#: sl/SL_Menu.py:3568
+#: sl/SL_Menu.py:3621
 msgid "Project group settings saved."
 msgstr ""
 
-#: sl/SL_Menu.py:3571
+#: sl/SL_Menu.py:3624
 msgid "Long Lists"
 msgstr ""
 
-#: sl/SL_Menu.py:3574
+#: sl/SL_Menu.py:3627
 msgid "Tasks shown at first, and added with each “Show more”"
 msgstr ""
 
-#: sl/SL_Menu.py:3582
+#: sl/SL_Menu.py:3635
 msgid ""
 "Applies to Task Planning and to the list of inactive tasks. In Task Planning "
 "the number counts the rows of all groups together; a collapsed group does "
 "not count."
 msgstr ""
 
-#: sl/SL_Menu.py:3590
+#: sl/SL_Menu.py:3643
 msgid "List settings saved."
 msgstr ""
 
-#: sl/SL_Menu.py:3593
+#: sl/SL_Menu.py:3646
 msgid "MCP Server Settings"
 msgstr ""
 
-#: sl/SL_Menu.py:3595
+#: sl/SL_Menu.py:3648
 msgid "HTTP (Streamable HTTP)"
 msgstr ""
 
-#: sl/SL_Menu.py:3596
+#: sl/SL_Menu.py:3649
 msgid "stdio (recommended)"
 msgstr ""
 
-#: sl/SL_Menu.py:3610
+#: sl/SL_Menu.py:3663
 msgid "Transport"
 msgstr ""
 
-#: sl/SL_Menu.py:3621
+#: sl/SL_Menu.py:3674
 msgid "Enable MCP server"
 msgstr ""
 
-#: sl/SL_Menu.py:3624
+#: sl/SL_Menu.py:3677
 msgid ""
 "Not used with stdio - the MCP client starts and stops the server itself."
 msgstr ""
 
-#: sl/SL_Menu.py:3627
+#: sl/SL_Menu.py:3680
 msgid "Port (HTTP only)"
 msgstr ""
 
-#: sl/SL_Menu.py:3634
+#: sl/SL_Menu.py:3687
 msgid ""
 "With stdio, the app does not start the MCP server itself - the MCP client "
 "launches it directly, and the port is ignored."
 msgstr ""
 
-#: sl/SL_Menu.py:3644
+#: sl/SL_Menu.py:3697
 msgid ""
 "MCP server settings saved. Please restart the application for the changes to "
 "take effect."
 msgstr ""
 
-#: sl/SL_Menu.py:3647
+#: sl/SL_Menu.py:3700
 msgid "Sync Server Settings"
 msgstr ""
 
-#: sl/SL_Menu.py:3649
+#: sl/SL_Menu.py:3702
 msgid ""
 "The sync client is unavailable because the 'requests' package is missing."
 msgstr ""
 
-#: sl/SL_Menu.py:3669
+#: sl/SL_Menu.py:3722
 msgid "Server address"
 msgstr ""
 
-#: sl/SL_Menu.py:3674
+#: sl/SL_Menu.py:3727
 #, python-brace-format
 msgid "Currently in use: {url}"
 msgstr ""
 
-#: sl/SL_Menu.py:3676
+#: sl/SL_Menu.py:3729
 msgid "Enable synchronisation"
 msgstr ""
 
-#: sl/SL_Menu.py:3678
+#: sl/SL_Menu.py:3731
 msgid "Without this, TimeControl works entirely locally, exactly as before."
 msgstr ""
 
-#: sl/SL_Menu.py:3681
+#: sl/SL_Menu.py:3734
 msgid "Sync every (minutes)"
 msgstr ""
 
-#: sl/SL_Menu.py:3685
+#: sl/SL_Menu.py:3738
 msgid "Synchronisation also runs whenever you switch to a different view."
 msgstr ""
 
-#: sl/SL_Menu.py:3688
+#: sl/SL_Menu.py:3741
 msgid "Write a diagnostic log"
 msgstr ""
 
-#: sl/SL_Menu.py:3690
+#: sl/SL_Menu.py:3743
 msgid ""
 "Records what synchronisation did, so a problem can be traced afterwards. "
 "Counts and identifiers only - never project or task names."
 msgstr ""
 
-#: sl/SL_Menu.py:3707
+#: sl/SL_Menu.py:3760
 msgid "Sync server settings saved."
 msgstr ""
 
-#: sl/SL_Menu.py:3739
+#: sl/SL_Menu.py:3792
 #, python-brace-format
 msgid "Last synchronised at {time}."
 msgstr ""
 
-#: sl/SL_Menu.py:3742
+#: sl/SL_Menu.py:3795
 msgid "Not synchronised yet."
 msgstr ""
 
-#: sl/SL_Menu.py:3744
+#: sl/SL_Menu.py:3797
 #, python-brace-format
 msgid "{count} changes are waiting to be sent."
 msgstr ""
 
-#: sl/SL_Menu.py:3759
+#: sl/SL_Menu.py:3812
 #, python-brace-format
 msgid "Signed in as {user}."
 msgstr ""
 
-#: sl/SL_Menu.py:3761
+#: sl/SL_Menu.py:3814
 #, python-brace-format
 msgid "Access expires on {date}."
 msgstr ""
 
-#: sl/SL_Menu.py:3765
+#: sl/SL_Menu.py:3818
 msgid "Check connection"
 msgstr ""
 
-#: sl/SL_Menu.py:3767 sl/SL_Menu.py:3785 sl/SL_Menu.py:3817 sl/SL_Menu.py:3857
-#: sl/SL_Menu.py:3928
+#: sl/SL_Menu.py:3820 sl/SL_Menu.py:3838 sl/SL_Menu.py:3870 sl/SL_Menu.py:3910
+#: sl/SL_Menu.py:3981
 msgid "Contacting the server..."
 msgstr ""
 
-#: sl/SL_Menu.py:3775
+#: sl/SL_Menu.py:3828
 msgid "The server answered."
 msgstr ""
 
-#: sl/SL_Menu.py:3784
+#: sl/SL_Menu.py:3837
 msgid "Sign out"
 msgstr ""
 
-#: sl/SL_Menu.py:3787
+#: sl/SL_Menu.py:3840
 msgid "Signed out on this device."
 msgstr ""
 
-#: sl/SL_Menu.py:3791
+#: sl/SL_Menu.py:3844
 msgid ""
 "The saved address is not the one this device is signed in to, so nothing is "
 "being sent to it yet. Signing in again is what switches over - a token "
 "belongs to the server that issued it and cannot be pointed elsewhere."
 msgstr ""
 
-#: sl/SL_Menu.py:3798 tt/sync_messages.py:113
+#: sl/SL_Menu.py:3851 tt/sync_messages.py:113
 msgid "This device is no longer signed in. Please sign in again."
 msgstr ""
 
-#: sl/SL_Menu.py:3811
+#: sl/SL_Menu.py:3864
 msgid ""
 "Signing in stores an access token for this device only. It is kept outside "
 "the project directory and is never written to config.json."
 msgstr ""
 
-#: sl/SL_Menu.py:3816
+#: sl/SL_Menu.py:3869
 msgid "Sign in"
 msgstr ""
 
-#: sl/SL_Menu.py:3824
+#: sl/SL_Menu.py:3877
 msgid "Signed in successfully."
 msgstr ""
 
-#: sl/SL_Menu.py:3841
+#: sl/SL_Menu.py:3894
 msgid "Create an account with an invitation code"
 msgstr ""
 
-#: sl/SL_Menu.py:3849
+#: sl/SL_Menu.py:3902
 msgid ""
 "If this account was deleted or replaced - by one made from an invitation "
 "code, say - let this device forget it. The form for an invitation code then "
@@ -1328,66 +1333,66 @@ msgid ""
 "after a month without use; ask whoever runs the server for a new code then."
 msgstr ""
 
-#: sl/SL_Menu.py:3855
+#: sl/SL_Menu.py:3908
 msgid "Forget this sign-in on this device"
 msgstr ""
 
-#: sl/SL_Menu.py:3861
+#: sl/SL_Menu.py:3914
 msgid "This device has forgotten its sign-in."
 msgstr ""
 
-#: sl/SL_Menu.py:3872
+#: sl/SL_Menu.py:3925
 #, python-brace-format
 msgid "This device: {name} ({uid})"
 msgstr ""
 
-#: sl/SL_Menu.py:3881
+#: sl/SL_Menu.py:3934
 #, python-brace-format
 msgid "Diagnostic log ({size} KB)"
 msgstr ""
 
-#: sl/SL_Menu.py:3887
+#: sl/SL_Menu.py:3940
 msgid "Save log"
 msgstr ""
 
-#: sl/SL_Menu.py:3891
+#: sl/SL_Menu.py:3944
 msgid "Clear log"
 msgstr ""
 
-#: sl/SL_Menu.py:3894
+#: sl/SL_Menu.py:3947
 msgid "Diagnostic log cleared."
 msgstr ""
 
-#: sl/SL_Menu.py:3912
+#: sl/SL_Menu.py:3965
 msgid ""
 "For the first device of a new account, with the code the server's operator "
 "gave you. On your other devices, sign in above with the username and "
 "password you choose here."
 msgstr ""
 
-#: sl/SL_Menu.py:3915
+#: sl/SL_Menu.py:3968
 msgid "Invitation code"
 msgstr ""
 
-#: sl/SL_Menu.py:3918
+#: sl/SL_Menu.py:3971
 msgid ""
 "3 to 32 characters: a-z or A-Z without accents, digits, dots, underscores or "
 "hyphens."
 msgstr ""
 
-#: sl/SL_Menu.py:3921
+#: sl/SL_Menu.py:3974
 msgid "At least 12 characters."
 msgstr ""
 
-#: sl/SL_Menu.py:3922
+#: sl/SL_Menu.py:3975
 msgid "Repeat password"
 msgstr ""
 
-#: sl/SL_Menu.py:3924
+#: sl/SL_Menu.py:3977
 msgid "Create account"
 msgstr ""
 
-#: sl/SL_Menu.py:3934
+#: sl/SL_Menu.py:3987
 msgid ""
 "Account created, and this device is signed in. On your other devices, sign "
 "in with this username and password - the invitation code works only once. An "
@@ -1395,488 +1400,488 @@ msgid ""
 "is removed again."
 msgstr ""
 
-#: sl/SL_Menu.py:3950
+#: sl/SL_Menu.py:4003
 msgid "Add New Project"
 msgstr ""
 
-#: sl/SL_Menu.py:3953
+#: sl/SL_Menu.py:4006
 msgid "Name of the project"
 msgstr ""
 
-#: sl/SL_Menu.py:3957
+#: sl/SL_Menu.py:4010
 #, python-brace-format
 msgid "Project '{name}' added."
 msgstr ""
 
-#: sl/SL_Menu.py:3961 sl/SL_Menu.py:4007 sl/SL_Menu.py:4052 sl/SL_Menu.py:4098
-#: sl/SL_Menu.py:4153 sl/SL_Menu.py:4290 sl/SL_Menu.py:4338 sl/SL_Menu.py:4388
-#: sl/SL_Menu.py:4468 sl/SL_Menu.py:4498 sl/SL_Menu.py:4528 sl/SL_Menu.py:4559
-#: sl/SL_Menu.py:4621 sl/SL_Menu.py:4661 sl/SL_Menu.py:4984 sl/SL_Menu.py:5002
-#: sl/SL_Menu.py:5169 sl/SL_Menu.py:5215
+#: sl/SL_Menu.py:4013 sl/SL_Menu.py:4057 sl/SL_Menu.py:4101 sl/SL_Menu.py:4146
+#: sl/SL_Menu.py:4200 sl/SL_Menu.py:4339 sl/SL_Menu.py:4386 sl/SL_Menu.py:4435
+#: sl/SL_Menu.py:4514 sl/SL_Menu.py:4543 sl/SL_Menu.py:4572 sl/SL_Menu.py:4602
+#: sl/SL_Menu.py:4663 sl/SL_Menu.py:4703 sl/SL_Menu.py:5024 sl/SL_Menu.py:5041
+#: sl/SL_Menu.py:5207 sl/SL_Menu.py:5251
 msgid "Cancel"
 msgstr ""
 
-#: sl/SL_Menu.py:3973 sl/SL_Menu.py:4018 sl/SL_Menu.py:4063 sl/SL_Menu.py:4109
-#: sl/SL_Menu.py:4301 sl/SL_Menu.py:4432 sl/SL_Menu.py:4591 sl/SL_Menu.py:4994
+#: sl/SL_Menu.py:4024 sl/SL_Menu.py:4068 sl/SL_Menu.py:4112 sl/SL_Menu.py:4157
+#: sl/SL_Menu.py:4350 sl/SL_Menu.py:4479 sl/SL_Menu.py:4634 sl/SL_Menu.py:5033
 msgid "No open projects found."
 msgstr ""
 
-#: sl/SL_Menu.py:3979 sl/SL_Menu.py:4024 sl/SL_Menu.py:4069 sl/SL_Menu.py:4307
-#: sl/SL_Menu.py:4370 sl/SL_Menu.py:4405 sl/SL_Menu.py:4438 sl/SL_Menu.py:4487
-#: sl/SL_Menu.py:4517 sl/SL_Menu.py:4547 sl/SL_Menu.py:5188 sl/SL_Menu.py:5300
-#: sl/SL_Menu.py:5361
+#: sl/SL_Menu.py:4030 sl/SL_Menu.py:4074 sl/SL_Menu.py:4118 sl/SL_Menu.py:4356
+#: sl/SL_Menu.py:4418 sl/SL_Menu.py:4452 sl/SL_Menu.py:4485 sl/SL_Menu.py:4533
+#: sl/SL_Menu.py:4562 sl/SL_Menu.py:4591 sl/SL_Menu.py:5225 sl/SL_Menu.py:5334
+#: sl/SL_Menu.py:5392
 msgid "Select Project"
 msgstr ""
 
-#: sl/SL_Menu.py:3984
+#: sl/SL_Menu.py:4035
 #, python-brace-format
 msgid "No open tasks to close in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:3991 sl/SL_Menu.py:4036 sl/SL_Menu.py:4081 sl/SL_Menu.py:4135
-#: sl/SL_Menu.py:4319 sl/SL_Menu.py:4448 sl/SL_Menu.py:5017 sl/SL_Menu.py:5199
-#: sl/SL_Menu.py:5331
+#: sl/SL_Menu.py:4042 sl/SL_Menu.py:4086 sl/SL_Menu.py:4130 sl/SL_Menu.py:4183
+#: sl/SL_Menu.py:4368 sl/SL_Menu.py:4495 sl/SL_Menu.py:5056 sl/SL_Menu.py:5236
+#: sl/SL_Menu.py:5363
 msgid "Select Task"
 msgstr ""
 
-#: sl/SL_Menu.py:4001
+#: sl/SL_Menu.py:4052
 #, python-brace-format
 msgid "Task '{sub_name}' in '{main_name}' has been closed."
 msgstr ""
 
-#: sl/SL_Menu.py:4005 sl/SL_Menu.py:4050 sl/SL_Menu.py:4096
+#: sl/SL_Menu.py:4055 sl/SL_Menu.py:4099 sl/SL_Menu.py:4144
 msgid "Error: Main project or task not found."
 msgstr ""
 
-#: sl/SL_Menu.py:4029
+#: sl/SL_Menu.py:4079
 #, python-brace-format
 msgid "No closed tasks to reopen in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4046
+#: sl/SL_Menu.py:4096
 #, python-brace-format
 msgid "Task '{sub_name}' in '{main_name}' has been reopened."
 msgstr ""
 
-#: sl/SL_Menu.py:4074
+#: sl/SL_Menu.py:4123
 #, python-brace-format
 msgid "No open tasks to delete in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4085
+#: sl/SL_Menu.py:4134
 msgid "This action cannot be undone."
 msgstr ""
 
-#: sl/SL_Menu.py:4092
+#: sl/SL_Menu.py:4141
 #, python-brace-format
 msgid "Task '{sub_name}' deleted from '{main_name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4115
+#: sl/SL_Menu.py:4163
 msgid "Select Source Project"
 msgstr ""
 
-#: sl/SL_Menu.py:4120
+#: sl/SL_Menu.py:4168
 #, python-brace-format
 msgid "No tasks found in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4128
+#: sl/SL_Menu.py:4176
 msgid "No other projects available to move to."
 msgstr ""
 
-#: sl/SL_Menu.py:4139 sl/SL_Menu.py:4607
+#: sl/SL_Menu.py:4187 sl/SL_Menu.py:4650
 msgid "Select Target Project"
 msgstr ""
 
-#: sl/SL_Menu.py:4147 sl/SL_Menu.py:5159
+#: sl/SL_Menu.py:4195 sl/SL_Menu.py:5197
 #, python-brace-format
 msgid "Task '{sub}' moved from '{src}' to '{dst}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4151
+#: sl/SL_Menu.py:4198
 msgid "Error: Could not move task."
 msgstr ""
 
-#: sl/SL_Menu.py:4163 sl/SL_Menu.py:4568
+#: sl/SL_Menu.py:4210 sl/SL_Menu.py:4611
 msgid "Weeks of inactivity"
 msgstr ""
 
-#: sl/SL_Menu.py:4164
+#: sl/SL_Menu.py:4211
 msgid ""
 "Covers two kinds of task: those whose last time entry is older than this, "
 "and those never worked on at all whose due date passed at least this long "
 "ago."
 msgstr ""
 
-#: sl/SL_Menu.py:4171
+#: sl/SL_Menu.py:4218
 #, python-brace-format
 msgid "Inactive Tasks (> {weeks} weeks):"
 msgstr ""
 
-#: sl/SL_Menu.py:4179 sl/SL_Menu.py:4576
+#: sl/SL_Menu.py:4226 sl/SL_Menu.py:4619
 msgid "Last Activity"
 msgstr ""
 
-#: sl/SL_Menu.py:4183
+#: sl/SL_Menu.py:4230
 #, python-brace-format
 msgid "Never worked on, due {date}"
 msgstr ""
 
-#: sl/SL_Menu.py:4191
+#: sl/SL_Menu.py:4238
 #, python-brace-format
 msgid "No tasks found inactive for more than {weeks} weeks."
 msgstr ""
 
-#: sl/SL_Menu.py:4246 sl/SL_Menu.py:4269
+#: sl/SL_Menu.py:4296 sl/SL_Menu.py:4319
 msgid "No closed tasks found."
 msgstr ""
 
-#: sl/SL_Menu.py:4274
+#: sl/SL_Menu.py:4324
 #, python-brace-format
 msgid ""
 "Are you sure you want to delete {count} closed tasks? This action cannot be "
 "undone."
 msgstr ""
 
-#: sl/SL_Menu.py:4276
+#: sl/SL_Menu.py:4326
 msgid "Show projects to delete"
 msgstr ""
 
-#: sl/SL_Menu.py:4280
+#: sl/SL_Menu.py:4330
 msgid "Delete All"
 msgstr ""
 
-#: sl/SL_Menu.py:4286
+#: sl/SL_Menu.py:4336
 #, python-brace-format
 msgid "Successfully deleted {count} tasks."
 msgstr ""
 
-#: sl/SL_Menu.py:4312
+#: sl/SL_Menu.py:4361
 #, python-brace-format
 msgid "No open tasks to promote in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4323
+#: sl/SL_Menu.py:4372
 msgid ""
 "This will create a new Project with the task's name and move all time "
 "entries to a 'General' task within it."
 msgstr ""
 
-#: sl/SL_Menu.py:4325
+#: sl/SL_Menu.py:4374
 msgid "Promote to Project"
 msgstr ""
 
-#: sl/SL_Menu.py:4349 sl/SL_Menu.py:4413
+#: sl/SL_Menu.py:4397 sl/SL_Menu.py:4460
 msgid "closed"
 msgstr ""
 
-#: sl/SL_Menu.py:4352 sl/SL_Menu.py:4399 sl/SL_Menu.py:4539 sl/SL_Menu.py:5294
-#: sl/SL_Menu.py:5353
+#: sl/SL_Menu.py:4400 sl/SL_Menu.py:4446 sl/SL_Menu.py:4583 sl/SL_Menu.py:5328
+#: sl/SL_Menu.py:5384
 msgid "No projects found."
 msgstr ""
 
-#: sl/SL_Menu.py:4364
+#: sl/SL_Menu.py:4412
 msgid "No open projects to rename."
 msgstr ""
 
-#: sl/SL_Menu.py:4373 sl/SL_Menu.py:4453
+#: sl/SL_Menu.py:4421 sl/SL_Menu.py:4500
 msgid "New Name"
 msgstr ""
 
-#: sl/SL_Menu.py:4374 sl/SL_Menu.py:4454
+#: sl/SL_Menu.py:4422 sl/SL_Menu.py:4501
 msgid "Rename"
 msgstr ""
 
-#: sl/SL_Menu.py:4378 sl/SL_Menu.py:4458
+#: sl/SL_Menu.py:4426 sl/SL_Menu.py:4505
 msgid "Please enter a new name."
 msgstr ""
 
-#: sl/SL_Menu.py:4380 sl/SL_Menu.py:4460
+#: sl/SL_Menu.py:4428 sl/SL_Menu.py:4507
 msgid "New name is the same as the old name."
 msgstr ""
 
-#: sl/SL_Menu.py:4382
+#: sl/SL_Menu.py:4430
 #, python-brace-format
 msgid "Project '{old_name}' successfully renamed to '{new_name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4386
+#: sl/SL_Menu.py:4433
 #, python-brace-format
 msgid "Error: Could not rename. The new name '{new_name}' might already exist."
 msgstr ""
 
-#: sl/SL_Menu.py:4410
+#: sl/SL_Menu.py:4457
 #, python-brace-format
 msgid "Tasks for '{name}':"
 msgstr ""
 
-#: sl/SL_Menu.py:4419 sl/SL_Menu.py:5325
+#: sl/SL_Menu.py:4466 sl/SL_Menu.py:5357
 #, python-brace-format
 msgid "No tasks found for '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4443
+#: sl/SL_Menu.py:4490
 #, python-brace-format
 msgid "No open tasks to rename in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4462
+#: sl/SL_Menu.py:4509
 #, python-brace-format
 msgid "Task '{old_name}' renamed to '{new_name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4466
+#: sl/SL_Menu.py:4512
 msgid "Error: Could not rename. The new name might already exist."
 msgstr ""
 
-#: sl/SL_Menu.py:4479
+#: sl/SL_Menu.py:4525
 msgid "No open projects to close."
 msgstr ""
 
-#: sl/SL_Menu.py:4492 sl/SL_Menu.py:5131
+#: sl/SL_Menu.py:4538 sl/SL_Menu.py:5169
 #, python-brace-format
 msgid "Project '{name}' has been closed."
 msgstr ""
 
-#: sl/SL_Menu.py:4496 sl/SL_Menu.py:4526 sl/SL_Menu.py:4557
+#: sl/SL_Menu.py:4541 sl/SL_Menu.py:4570 sl/SL_Menu.py:4600
 msgid "Error: Project not found."
 msgstr ""
 
-#: sl/SL_Menu.py:4509
+#: sl/SL_Menu.py:4554
 msgid "No closed projects to reopen."
 msgstr ""
 
-#: sl/SL_Menu.py:4522
+#: sl/SL_Menu.py:4567
 #, python-brace-format
 msgid "Project '{name}' has been reopened."
 msgstr ""
 
-#: sl/SL_Menu.py:4548
+#: sl/SL_Menu.py:4592
 msgid ""
 "This action cannot be undone. All associated tasks and time entries will be "
 "deleted."
 msgstr ""
 
-#: sl/SL_Menu.py:4553
+#: sl/SL_Menu.py:4597
 #, python-brace-format
 msgid "Project '{name}' has been deleted."
 msgstr ""
 
-#: sl/SL_Menu.py:4573
+#: sl/SL_Menu.py:4616
 #, python-brace-format
 msgid "Inactive Projects (> {weeks} weeks):"
 msgstr ""
 
-#: sl/SL_Menu.py:4578
+#: sl/SL_Menu.py:4621
 #, python-brace-format
 msgid "No projects found inactive for more than {weeks} weeks."
 msgstr ""
 
-#: sl/SL_Menu.py:4587 sl/SL_Menu.py:4610
+#: sl/SL_Menu.py:4630 sl/SL_Menu.py:4653
 msgid "Demote Project"
 msgstr ""
 
-#: sl/SL_Menu.py:4599
+#: sl/SL_Menu.py:4642
 msgid "Select Project to Demote"
 msgstr ""
 
-#: sl/SL_Menu.py:4605
+#: sl/SL_Menu.py:4648
 msgid "No other projects available to demote into."
 msgstr ""
 
-#: sl/SL_Menu.py:4608
+#: sl/SL_Menu.py:4651
 #, python-brace-format
 msgid "This will convert '{src}' into a task of '{dst}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4633
+#: sl/SL_Menu.py:4675
 msgid "Projects with only closed or no tasks:"
 msgstr ""
 
-#: sl/SL_Menu.py:4637
+#: sl/SL_Menu.py:4679
 msgid "No completed projects found."
 msgstr ""
 
-#: sl/SL_Menu.py:4646 sl/SL_Menu.py:4990 sl/SL_Menu.py:5290
+#: sl/SL_Menu.py:4688 sl/SL_Menu.py:5029 sl/SL_Menu.py:5324
 msgid "Step 1: Select Project"
 msgstr ""
 
-#: sl/SL_Menu.py:4650 sl/SL_Menu.py:5182
+#: sl/SL_Menu.py:4692 sl/SL_Menu.py:5219
 msgid "No open projects found. Please add one first."
 msgstr ""
 
-#: sl/SL_Menu.py:4655 sl/SL_Menu.py:4832 sl/SL_Menu.py:4997 sl/SL_Menu.py:5230
+#: sl/SL_Menu.py:4698 sl/SL_Menu.py:4873 sl/SL_Menu.py:5037 sl/SL_Menu.py:5266
 msgid "Project"
 msgstr ""
 
-#: sl/SL_Menu.py:4657 sl/SL_Menu.py:4998 sl/SL_Menu.py:5022 sl/SL_Menu.py:5302
+#: sl/SL_Menu.py:4700 sl/SL_Menu.py:5038 sl/SL_Menu.py:5061 sl/SL_Menu.py:5336
 msgid "Next"
 msgstr ""
 
-#: sl/SL_Menu.py:4737
+#: sl/SL_Menu.py:4778
 msgid "No notes provided."
 msgstr ""
 
-#: sl/SL_Menu.py:4750
+#: sl/SL_Menu.py:4791
 msgid "daily"
 msgstr ""
 
-#: sl/SL_Menu.py:4750
+#: sl/SL_Menu.py:4791
 msgid "on all business days"
 msgstr ""
 
-#: sl/SL_Menu.py:4751
+#: sl/SL_Menu.py:4792
 msgid "weekly"
 msgstr ""
 
-#: sl/SL_Menu.py:4751
+#: sl/SL_Menu.py:4792
 msgid "monthly"
 msgstr ""
 
-#: sl/SL_Menu.py:4752
+#: sl/SL_Menu.py:4793
 msgid "userdefined"
 msgstr ""
 
-#: sl/SL_Menu.py:4840 sl/SL_Menu.py:5268
+#: sl/SL_Menu.py:4881 sl/SL_Menu.py:5303
 msgid "Start Date"
 msgstr ""
 
-#: sl/SL_Menu.py:4841
+#: sl/SL_Menu.py:4882
 msgid ""
 "From this day until the due date the task is listed under Today's Tasks."
 msgstr ""
 
-#: sl/SL_Menu.py:4861
+#: sl/SL_Menu.py:4902
 msgid "Recurring"
 msgstr ""
 
-#: sl/SL_Menu.py:4876
+#: sl/SL_Menu.py:4917
 msgid "The start date cannot be after the due date."
 msgstr ""
 
-#: sl/SL_Menu.py:4878
+#: sl/SL_Menu.py:4919
 msgid "A due date is required for recurring tasks."
 msgstr ""
 
-#: sl/SL_Menu.py:4896
+#: sl/SL_Menu.py:4937
 msgid "Frequency"
 msgstr ""
 
-#: sl/SL_Menu.py:4899
+#: sl/SL_Menu.py:4940
 msgid "Days"
 msgstr ""
 
-#: sl/SL_Menu.py:4903
+#: sl/SL_Menu.py:4944
 msgid "Edit"
 msgstr ""
 
-#: sl/SL_Menu.py:4903
+#: sl/SL_Menu.py:4944
 msgid "Preview"
 msgstr ""
 
-#: sl/SL_Menu.py:4944 sl/SL_Menu.py:5316
+#: sl/SL_Menu.py:4985 sl/SL_Menu.py:5349
 msgid "No project selected. Please start again."
 msgstr ""
 
-#: sl/SL_Menu.py:4949
+#: sl/SL_Menu.py:4989
 msgid "To Project:"
 msgstr ""
 
-#: sl/SL_Menu.py:4962 sl/SL_Menu.py:5111
+#: sl/SL_Menu.py:5002 sl/SL_Menu.py:5149
 msgid "Please enter a name."
 msgstr ""
 
-#: sl/SL_Menu.py:4975
+#: sl/SL_Menu.py:5015
 #, python-brace-format
 msgid "Task '{sub_name}' added to '{main_name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:4982 tt/TimeTracker.py:2699 tt/TimeTracker.py:2808
+#: sl/SL_Menu.py:5022 tt/TimeTracker.py:2699 tt/TimeTracker.py:2808
 #, python-brace-format
 msgid "Main project '{name}' not found."
 msgstr ""
 
-#: sl/SL_Menu.py:5010 sl/SL_Menu.py:5321
+#: sl/SL_Menu.py:5048 sl/SL_Menu.py:5353
 msgid "Step 2: Select Task from"
 msgstr ""
 
-#: sl/SL_Menu.py:5013
+#: sl/SL_Menu.py:5051
 msgid "No open tasks found."
 msgstr ""
 
-#: sl/SL_Menu.py:5078
+#: sl/SL_Menu.py:5115
 msgid "Task not found."
 msgstr ""
 
-#: sl/SL_Menu.py:5106
+#: sl/SL_Menu.py:5144
 msgid "Save Changes"
 msgstr ""
 
-#: sl/SL_Menu.py:5162
+#: sl/SL_Menu.py:5200
 msgid "Task updated successfully."
 msgstr ""
 
-#: sl/SL_Menu.py:5166
+#: sl/SL_Menu.py:5204
 msgid "Error: Could not update task."
 msgstr ""
 
-#: sl/SL_Menu.py:5177
+#: sl/SL_Menu.py:5214
 msgid "Start Work on Task"
 msgstr ""
 
-#: sl/SL_Menu.py:5192
+#: sl/SL_Menu.py:5229
 #, python-brace-format
 msgid "No open tasks to start work on in '{name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:5203
+#: sl/SL_Menu.py:5240
 msgid "Start Work"
 msgstr ""
 
-#: sl/SL_Menu.py:5209
+#: sl/SL_Menu.py:5246
 #, python-brace-format
 msgid "Work started on '{task_name}' in project '{main_name}'."
 msgstr ""
 
-#: sl/SL_Menu.py:5213
+#: sl/SL_Menu.py:5249
 msgid "Error starting work."
 msgstr ""
 
-#: sl/SL_Menu.py:5231
+#: sl/SL_Menu.py:5267
 msgid "Task"
 msgstr ""
 
-#: sl/SL_Menu.py:5232
+#: sl/SL_Menu.py:5268
 msgid "Started at"
 msgstr ""
 
-#: sl/SL_Menu.py:5233 tt/TimeTracker.py:2755
+#: sl/SL_Menu.py:5269 tt/TimeTracker.py:2755
 msgid "Duration"
 msgstr ""
 
-#: sl/SL_Menu.py:5247 sl/SL_Menu.py:5379
+#: sl/SL_Menu.py:5283 sl/SL_Menu.py:5409
 msgid "Select Date"
 msgstr ""
 
-#: sl/SL_Menu.py:5248 sl/SL_Menu.py:5272 sl/SL_Menu.py:5336 sl/SL_Menu.py:5362
-#: sl/SL_Menu.py:5380
+#: sl/SL_Menu.py:5284 sl/SL_Menu.py:5307 sl/SL_Menu.py:5368 sl/SL_Menu.py:5393
+#: sl/SL_Menu.py:5410
 msgid "Generate Report"
 msgstr ""
 
-#: sl/SL_Menu.py:5270
+#: sl/SL_Menu.py:5305
 msgid "End Date"
 msgstr ""
 
-#: sl/SL_Menu.py:5276
+#: sl/SL_Menu.py:5311
 msgid "Error: The start date cannot be after the end date."
 msgstr ""
 
-#: sl/SL_Menu.py:5395
+#: sl/SL_Menu.py:5424
 msgid "Report Result"
 msgstr ""
 
-#: sl/SL_Menu.py:5424
+#: sl/SL_Menu.py:5453
 msgid "Export Report"
 msgstr ""
 

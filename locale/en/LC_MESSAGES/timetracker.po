@@ -3030,3 +3030,6 @@ msgstr "The start date cannot be after the due date."
 
 msgid "Update check skipped: no repository is configured."
 msgstr "Update check skipped: no repository is configured."
+
+msgid "The change could not be saved: {error}"
+msgstr "The change could not be saved: {error}"
