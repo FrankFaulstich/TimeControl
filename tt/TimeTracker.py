@@ -1683,7 +1683,62 @@ class TimeTracker:
 
         if deleted_count > 0:
             self._save_data()
-        
+
+        return deleted_count
+
+    @_exclusive
+    def delete_tasks(self, tasks, only_closed=False):
+        """
+        Permanently deletes exactly these tasks, in one pass with one save
+        (issue #652).
+
+        "Delete All Closed Tasks" in the interface used to call delete_task()
+        once per task, by project and name: every other task of that name in
+        the project went with it, open ones included, and each call saved the
+        whole document - over an hour for a few thousand closed tasks.
+        delete_all_closed_tasks() is no substitute there: it also takes the
+        tasks in the hidden project, which that screen does not show, and
+        any task closed elsewhere after the screen was drawn. This takes the
+        tasks the screen showed, and nothing else.
+
+        A task is named by its project and its id, as everywhere else in this
+        class: the id is a local counter, and nothing has ever kept it unique
+        across projects - an older file can hold the same id twice (see
+        _migrate_data_structure()). With the project, such a twin elsewhere is not taken
+        along. A task moved to another project since is not found, and stays.
+
+        Each deleted task is still recorded on its own, so synchronisation
+        hears of every one.
+
+        :param tasks: (main project name, task id) for each task to delete.
+            Ids are compared as text, like everywhere else an id is looked up.
+        :type tasks: iterable
+        :param only_closed: Delete a task only if it is still closed - one
+            reopened since the list was made is kept.
+        :type only_closed: bool
+        :return: The number of tasks actually deleted.
+        :rtype: int
+        """
+        wanted = {(project_name, str(task_id)) for project_name, task_id in tasks
+                  if task_id is not None}
+        if not wanted:
+            return 0
+        deleted_count = 0
+        for project in self.data["projects"]:
+            project_name = project["main_project_name"]
+            kept = []
+            for task in project.get("tasks", []):
+                if ((project_name, str(task.get("id"))) in wanted
+                        and (not only_closed or task.get("status") == self.STATUS_CLOSED)):
+                    self._record_deletion(task, "task")
+                    deleted_count += 1
+                else:
+                    kept.append(task)
+            if len(kept) != len(project.get("tasks", [])):
+                project["tasks"] = kept
+
+        if deleted_count > 0:
+            self._save_data()
         return deleted_count
 
     @_exclusive
