@@ -487,30 +487,42 @@ def write_state(changes, required=False):
 #
 # Everything else in this directory belongs to the machine, but the switch
 # does not. It is in config.json, and every installation has its own: a second
-# checkout, a test run, an older copy kept beside the new one. All of them
-# come through ensure_started(), and all of them find the same directory here.
-# So what is remembered about the switch is remembered per installation
-# (issue #657).
+# checkout, a test run, an older copy kept beside the new one. The interface
+# of each comes through ensure_started() on every redraw, and all of them find
+# the same directory here. So what is remembered about the switch is
+# remembered per installation (issue #657).
 # ---------------------------------------------------------------------------
 
 def _installation():
     """
     What tells this installation from the others: the folder its config.json
     is read from, which every entry point takes from the working directory.
+    Moved to another folder, it counts as one not seen before.
     """
     return os.path.normcase(os.path.realpath(os.curdir))
 
 
 def _read_switches():
-    """Returns {installation: whether it was on when last seen}."""
+    """
+    Returns {installation: whether it was on when last seen}, or None when
+    the file is there and makes no sense.
+
+    :raises OSError: if the file is there and cannot be read just now. Not
+                     the same as nothing being on record: taken for that, one
+                     failed read would lose a gap, and the write after it
+                     what is known of every other installation.
+    """
     try:
         with open(switches_path(), 'r', encoding='utf-8') as f:
             stored = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
-    if not isinstance(stored, dict):
-        return {}
-    return {k: v for k, v in stored.items() if isinstance(v, bool)}
+    except ValueError:
+        return None
+    if (not isinstance(stored, dict)
+            or not all(isinstance(on, bool) for on in stored.values())):
+        return None
+    return stored
 
 
 def _write_switches(switches):
@@ -536,8 +548,8 @@ def _note_switch(on):
     version of the same objects quietly wins.
 
     Only this installation's own switch counts. This used to be one mark in
-    the state file, set by any process that had synchronisation off: starting
-    a second checkout was enough to make the installation that does
+    the state file, set by any interface drawn with synchronisation off:
+    opening a second checkout was enough to make the installation that does
     synchronise offer everything it had, thousands of operations that every
     other machine then had to replay (issue #657).
 
@@ -548,21 +560,24 @@ def _note_switch(on):
     An older version also still sets the old mark. An installation seen here
     before knows how its own switch stood, so the mark is somebody else's and
     is ignored. One not seen before may have set it itself, before it was
-    updated, and offers.
+    updated, and offers. So does one that finds the record damaged: once too
+    often is a nuisance, not at all is a loss nobody notices.
 
     Never raises. What could not be written is tried again on the next redraw.
     """
     try:
         here = _installation()
-        if _read_switches().get(here) is on:
+        if (_read_switches() or {}).get(here) is on:
             return                                # the ordinary redraw
         with locked(_switches_lock_path()):
             switches = _read_switches()
+            damaged = switches is None
+            switches = switches or {}
             before = switches.get(here)
             if before is on:
                 return
             state = read_state()
-            offer = on and (before is False or bool(state['was_off']))
+            offer = on and (before is False or damaged or bool(state['was_off']))
             if offer:
                 # First, so that a machine switched off between the two
                 # writes offers once too often rather than not at all.

@@ -1669,9 +1669,11 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
         loop = unittest.mock.patch.object(sync_engine, '_loop')
         loop.start()
         self.addCleanup(loop.stop)
-        self.addCleanup(os.chdir, os.getcwd())
         self.first = self.installation()
         self.second = self.installation()
+        # Last, so that it is undone first: Windows does not remove a folder
+        # somebody is in.
+        self.addCleanup(os.chdir, os.getcwd())
 
     def installation(self):
         folder = tempfile.mkdtemp()
@@ -1727,7 +1729,7 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
     def test_the_same_folder_by_another_path_is_the_same_installation(self):
         self.synchronised()
         self.redraw(self.first, OFF)
-        link = os.path.join(self.installation(), 'link')
+        link = os.path.join(self.tmp, 'link')
         try:
             os.symlink(self.first, link)
         except (OSError, NotImplementedError):
@@ -1779,17 +1781,116 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
         self.assertFalse(sync_engine.read_state()['seeded'],
                          "the gap must not be forgotten over it")
 
-    def test_a_damaged_file_stops_nothing(self):
-        for damaged in ('', '[1, 2]', '{"x": 3}', '{'):
-            with self.subTest(damaged=damaged):
-                with open(sync_engine.switches_path(), 'w', encoding='utf-8') as f:
-                    f.write(damaged)
-                sync_engine.write_state({'seeded': True})
-                self.redraw(self.first, ON)
-                self.assertTrue(sync_engine.read_state()['seeded'])
+    def test_and_leaves_the_state_as_it_was(self):
+        """
+        What is taken back is what was there: the mark of an older version,
+        still the only sign of a gap, and a document not offered yet.
+        """
+        for before in ({'seeded': True, 'was_off': True},
+                       {'seeded': False, 'was_off': True}):
+            with self.subTest(before=before):
+                sync_engine.write_state(before)
+                with unittest.mock.patch.object(sync_engine, '_write_switches',
+                                                side_effect=OSError('read-only')):
+                    self.redraw(self.first, ON)
+                state = sync_engine.read_state()
+                self.assertEqual({k: state[k] for k in before}, before)
+
+    def failing_once(self, name, path, error):
+        """
+        os.replace or open refusing that one file the first time only - what a
+        scanner or another reader does on Windows for a moment.
+        """
+        module = os if name == 'replace' else __import__('builtins')
+        real, refused = getattr(module, name), []
+
+        def call(*args, **kwargs):
+            target = args[1] if name == 'replace' else args[0]
+            if target == path and not refused:
+                refused.append(target)
+                raise error
+            return real(*args, **kwargs)
+
+        self.addCleanup(lambda: self.assertTrue(refused, 'nothing was refused'))
+        return unittest.mock.patch.object(module, name, call)
+
+    def test_a_state_that_cannot_be_written_does_not_lose_the_gap(self):
+        self.synchronised()
+        self.redraw(self.first, OFF)
+        with self.failing_once('replace', sync_engine.state_path(),
+                               PermissionError('in use')):
+            self.redraw(self.first, ON)
+        self.redraw(self.first, ON)
+        self.assertFalse(sync_engine.read_state()['seeded'])
+
+    def test_a_record_that_cannot_be_read_just_now_is_not_an_empty_one(self):
+        """
+        Both looks at it: the one every redraw takes, and the one under the
+        lock, which is followed by writing the record back.
+        """
+        for skip in (0, 1):
+            with self.subTest(looks_before=skip):
+                self.synchronised()
+                self.redraw(self.second, OFF)
                 self.redraw(self.first, OFF)
+
+                real, looks = sync_engine._read_switches, []
+
+                def read():
+                    looks.append(1)
+                    if len(looks) == skip + 1:
+                        raise PermissionError('in use')
+                    return real()
+
+                with unittest.mock.patch.object(sync_engine, '_read_switches', read):
+                    self.redraw(self.first, ON)
+                self.assertGreater(len(looks), skip)
+
                 self.redraw(self.first, ON)
                 self.assertFalse(sync_engine.read_state()['seeded'])
+                self.assertIs(real()[os.path.normcase(os.path.realpath(self.second))],
+                              False, "the other installation was forgotten")
+
+    def test_a_file_that_is_there_and_refused_is_reported_as_such(self):
+        self.synchronised()
+        with self.failing_once('open', sync_engine.switches_path(),
+                               PermissionError('in use')):
+            with self.assertRaises(PermissionError):
+                sync_engine._read_switches()
+
+    def test_a_record_somebody_else_holds_costs_nothing_but_the_note(self):
+        """A LockTimeout is no OSError, and would take the redraw with it."""
+        self.synchronised()
+        self.redraw(self.first, OFF)
+        real = sync_engine.locked
+
+        def busy(path, *args, **kwargs):
+            if path == sync_engine._switches_lock_path():
+                raise sync_engine.LockTimeout('busy', path)
+            return real(path, *args, **kwargs)
+
+        os.chdir(self.first)
+        with unittest.mock.patch.object(sync_engine, 'locked', busy):
+            self.assertTrue(sync_engine.ensure_started(ON))
+        self.assertTrue(sync_engine.read_state()['seeded'])
+
+        self.redraw(self.first, ON)
+        self.assertFalse(sync_engine.read_state()['seeded'])
+
+    def test_a_damaged_record_offers_once(self):
+        """Whether there was a gap cannot be told any more, so there was."""
+        for damaged in ('', '[1, 2]', '{"x": 3}', '{'):
+            with self.subTest(damaged=damaged):
+                self.synchronised()
+                self.redraw(self.first, OFF)
+                with open(sync_engine.switches_path(), 'w', encoding='utf-8') as f:
+                    f.write(damaged)
+                self.redraw(self.first, ON)
+                self.assertFalse(sync_engine.read_state()['seeded'])
+
+                sync_engine.write_state({'seeded': True})
+                self.redraw(self.first, ON)
+                self.assertTrue(sync_engine.read_state()['seeded'], "once is enough")
 
 
 class TestSeveralProcessesOnOneMachine(unittest.TestCase):
