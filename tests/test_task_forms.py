@@ -660,6 +660,134 @@ class TestAChangeMadeElsewhereWhileTheFormIsOpen(TaskFormTestCase):
         self.assertEqual((self.stored('Beta')['priority'], self.stored('Beta')['today']), (3, True))
 
 
+class TestTheDatesAndTheNoteChangedElsewhere(TaskFormTestCase):
+    """
+    Issue #656: the due date, the start date and the note, changed elsewhere
+    while the form is open, survive a save that did not touch them - with
+    sync on, putting them back would go to the other machines as an edit -
+    and a change the user made to one of them is still what is saved.
+
+    The first six make their change before the click, which the fields
+    already followed (#637); they hold the list in the issue. The ones with
+    _change_as_the_save_begins() make it between drawing the form and the
+    save's lock, the gap the fix closes.
+    """
+
+    def test_the_due_date(self):
+        self.open_edit('Alpha')
+        self.change_elsewhere('Alpha', due_date='2032-03-03')
+        self.click('Save Changes')
+        self.assertEqual(self.stored('Alpha')['due_date'], '2032-03-03')
+
+    def test_the_start_date(self):
+        self.open_edit('Alpha')
+        self.change_elsewhere('Alpha', start_date=(TODAY + timedelta(days=20)).isoformat())
+        self.click('Save Changes')
+        self.assertEqual(self.stored('Alpha')['start_date'], (TODAY + timedelta(days=20)).isoformat())
+
+    def test_the_note(self):
+        self.open_edit('Alpha')
+        self.change_elsewhere('Alpha', note='Written by the MCP server')
+        self.click('Save Changes')
+        self.assertEqual(self.stored('Alpha')['note'], 'Written by the MCP server')
+
+    def test_dates_removed_elsewhere_stay_removed(self):
+        self.open_edit('Alpha')
+        self.change_elsewhere('Alpha', recurring=False, clear_due_date=True, clear_start_date=True)
+        self.click('Save Changes')
+        self.assertEqual((self.stored('Alpha')['due_date'], self.stored('Alpha')['start_date']),
+                         (None, None))
+
+    def test_a_change_made_here_still_wins(self):
+        self.open_edit('Beta')
+        self.field('edit', 'due_date', 'date_input').set_value(date(2033, 4, 4))
+        self.field('edit', 'start_date', 'date_input').set_value(date(2033, 1, 1))
+        self.field('edit', 'note', 'text_area').input('Typed here')
+        self.click('Save Changes')
+        task = self.stored('Beta')
+        self.assertEqual((task['due_date'], task['start_date'], task['note']),
+                         ('2033-04-04', '2033-01-01', 'Typed here'))
+
+    def test_and_beside_a_change_made_elsewhere_to_another_field(self):
+        self.open_edit('Beta')
+        self.field('edit', 'note', 'text_area').input('Typed here')
+        self._run()
+        self.change_elsewhere('Beta', due_date='2032-03-03', start_date='2032-01-01')
+        self.click('Save Changes')
+        task = self.stored('Beta')
+        self.assertEqual((task['due_date'], task['start_date'], task['note']),
+                         ('2032-03-03', '2032-01-01', 'Typed here'))
+
+    def _change_as_the_save_begins(self, name, **fields):
+        """
+        Makes the change elsewhere after the run has read the document and
+        drawn the form, as the save takes the lock - the moment the fields
+        cannot follow it any more.
+        """
+        tracker = self.app.session_state['tracker']
+        original = tracker.exclusive
+
+        def exclusive(*args, **kwargs):
+            if not made:
+                made.append(True)
+                self.change_elsewhere(name, **fields)
+            return original(*args, **kwargs)
+        made = []
+        return mock.patch.object(tracker, 'exclusive', exclusive)
+
+    def test_a_change_that_arrives_while_the_save_begins(self):
+        self.open_edit('Beta')
+        with self._change_as_the_save_begins('Beta', due_date='2032-03-03',
+                                             start_date='2032-01-01', note='Arrived just now'):
+            self.click('Save Changes')
+        task = self.stored('Beta')
+        self.assertEqual((task['due_date'], task['start_date'], task['note']),
+                         ('2032-03-03', '2032-01-01', 'Arrived just now'))
+
+    def test_and_beside_what_was_typed(self):
+        self.open_edit('Beta')
+        self.field('edit', 'note', 'text_area').input('Typed here')
+        self._run()
+        with self._change_as_the_save_begins('Beta', due_date='2032-03-03', priority=5):
+            self.click('Save Changes')
+        task = self.stored('Beta')
+        self.assertEqual((task['due_date'], task['priority'], task['note']),
+                         ('2032-03-03', 5, 'Typed here'))
+
+    def test_a_task_closed_elsewhere_is_not_reopened(self):
+        """The Done box cannot show 'closed'; left alone, it does not decide."""
+        self.open_edit('Beta')
+        with self._change_as_the_save_begins('Beta', status='closed'):
+            self.click('Save Changes')
+        self.assertEqual(self.stored('Beta')['status'], 'closed')
+
+    def test_nor_one_that_was_closed_when_the_form_opened(self):
+        self.change_elsewhere('Beta', status='closed')
+        self.open_edit('Beta')
+        self.field('edit', 'note', 'text_area').input('Typed here')
+        self.click('Save Changes')
+        self.assertEqual((self.stored('Beta')['status'], self.stored('Beta')['note']),
+                         ('closed', 'Typed here'))
+
+    def test_but_ticking_done_still_finishes_it(self):
+        self.change_elsewhere('Beta', status='closed')
+        self.open_edit('Beta')
+        self.field('edit', 'done', 'checkbox').check()
+        self.click('Save Changes')
+        self.assertEqual(self.stored('Beta')['status'], 'done')
+
+    def test_a_pair_of_dates_that_no_longer_fits_is_refused_not_saved(self):
+        """The start moved here, the due date earlier elsewhere: a window that never opens."""
+        self.open_edit('Beta')
+        self.field('edit', 'start_date', 'date_input').set_value(date(2031, 1, 20))
+        self._run()
+        with self._change_as_the_save_begins('Beta', due_date='2031-01-10'):
+            self.click('Save Changes')
+        self.assertIn('The start date cannot be after the due date.', self.errors())
+        self.assertEqual((self.stored('Beta')['due_date'], self.stored('Beta')['start_date']),
+                         ('2031-01-10', None))
+
+
 class TestMovingATaskWhileEditingIt(TaskFormTestCase):
     """The edit form's choice of project (issue #674)."""
 

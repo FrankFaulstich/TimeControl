@@ -5023,20 +5023,7 @@ def render_task_fields(kind, identity, task, projects=None):
         they cannot be saved yet, or None.
     """
     keys = {field: "%s_task_%s" % (kind, field) for field in TASK_FORM_FIELDS}
-    frequency = task.get("frequency") if task.get("frequency") in TASK_FREQUENCIES else "daily"
-    starting = {
-        "project": task.get("main_project_name"),
-        "name": task.get("task_name", ""),
-        "start_date": _as_date(task.get("start_date")),
-        "due_date": _as_date(task.get("due_date")),
-        "today": bool(task.get("today", False)),
-        "done": task.get("status") == "done",
-        "recurring": bool(task.get("recurring", False)),
-        "frequency": frequency,
-        "userdefined_days": _whole(task.get("userdefined_days"), 1, 1, 10 ** 6),
-        "priority": _shown_priority(task),
-        "note": task.get("note") or "",
-    }
+    starting = _task_form_values(task)
     opened_for = kind + "_task__for"
     if st.session_state.get(opened_for) != identity:
         # Another task, or another project to add one to: nothing the fields
@@ -5087,15 +5074,7 @@ def render_task_fields(kind, identity, task, projects=None):
 
     values = {field: st.session_state[key] for field, key in keys.items()}
 
-    # A start date after the due date describes a window that never opens,
-    # and nothing would ever be flagged for it. Caught here rather than in
-    # the tracker, because this is where the pair is chosen.
-    if values["start_date"] and values["due_date"] and values["start_date"] > values["due_date"]:
-        problem = _("The start date cannot be after the due date.")
-    elif recurring and not values["due_date"]:
-        problem = _("A due date is required for recurring tasks.")
-    else:
-        problem = None
+    problem = _task_fields_problem(values)
     # Written on every run, empty when there is nothing wrong, rather than
     # only when there is: Streamlit 1.55 tells blocks apart by their position,
     # so an element that comes and goes up here makes everything below it new
@@ -5132,6 +5111,82 @@ def render_task_fields(kind, identity, task, projects=None):
     values = {field: st.session_state[key] for field, key in keys.items()}
     values["problem"] = problem
     return values
+
+
+def _task_form_values(task):
+    """
+    A stored task as the task form's fields show it.
+
+    :param task: Shaped like a stored task, with the project it is in under
+        "main_project_name".
+    :return: A dict with a value for each of TASK_FORM_FIELDS.
+    """
+    frequency = task.get("frequency") if task.get("frequency") in TASK_FREQUENCIES else "daily"
+    return {
+        "project": task.get("main_project_name"),
+        "name": task.get("task_name", ""),
+        "start_date": _as_date(task.get("start_date")),
+        "due_date": _as_date(task.get("due_date")),
+        "today": bool(task.get("today", False)),
+        "done": task.get("status") == "done",
+        "recurring": bool(task.get("recurring", False)),
+        "frequency": frequency,
+        "userdefined_days": _whole(task.get("userdefined_days"), 1, 1, 10 ** 6),
+        "priority": _shown_priority(task),
+        "note": task.get("note") or "",
+    }
+
+
+def _task_fields_problem(values):
+    """
+    Why the task form's values cannot be saved, or None.
+
+    A start date after the due date describes a window that never opens, and
+    nothing would ever be flagged for it. Caught here rather than in the
+    tracker, because this is where the pair is chosen.
+    """
+    if values["start_date"] and values["due_date"] and values["start_date"] > values["due_date"]:
+        return _("The start date cannot be after the due date.")
+    if values["recurring"] and not values["due_date"]:
+        return _("A due date is required for recurring tasks.")
+    return None
+
+
+def _touched_task_fields(kind):
+    """
+    The fields of a task form the user has changed: the ones whose value is
+    not the stored value they last followed (see follow_stored_value()).
+    """
+    touched = set()
+    for field in TASK_FORM_FIELDS:
+        key = "%s_task_%s" % (kind, field)
+        if st.session_state.get(key) != st.session_state.get(key + "__seen", _NOT_SEEN_YET):
+            touched.add(field)
+    return touched
+
+
+def _as_stored_where_untouched(values, touched, stored):
+    """
+    The form's values, with every field the user did not change taken from
+    the task as it is stored now (issue #656).
+
+    The fields already follow what is stored, but only as of the start of
+    the run: the save writes every field at once, under the lock, a moment
+    later. A change that arrived in between - from the MCP server, the other
+    machine, another tab - was written over with the value the form had
+    read, and with sync on, sent on to the other machines as an edit. Taken
+    under the lock, from the document the save then writes, it cannot be.
+
+    :param values: What render_task_fields() returned.
+    :param touched: The fields the user changed, from _touched_task_fields().
+    :param stored: The task as the document holds it now, with the project it
+        is in under "main_project_name".
+    """
+    merged = dict(values)
+    for field, value in _task_form_values(stored).items():
+        if field not in touched and field != "project":
+            merged[field] = value
+    return merged
 
 
 def _forget_task_fields(kind):
@@ -5315,6 +5370,10 @@ def view_edit_task_form():
         projects.append(chosen)
     values = render_task_fields("edit", identity, dict(task_details, main_project_name=main_project),
                                 projects=projects)
+    # Which fields the user changed, read now: once the save below has
+    # looked the task up again, the stored values the fields followed are
+    # the ones to compare with, not whatever the document holds by then.
+    touched = _touched_task_fields("edit")
 
     col_save, col_cancel = st.columns(2)
     with col_save:
@@ -5325,8 +5384,6 @@ def view_edit_task_form():
             elif not new_name.strip():
                 st.error(_("Please enter a name."))
             else:
-                final_due = values["due_date"].isoformat() if values["due_date"] else None
-                final_start = values["start_date"].isoformat() if values["start_date"] else None
                 tracker = st.session_state.tracker
                 target = values["project"] or main_project
                 problem = None
@@ -5341,7 +5398,30 @@ def view_edit_task_form():
                 # change whose save fails.) Only to an open project: one
                 # closed since it was chosen is refused here.
                 with tracker.exclusive():
-                    if target != main_project:
+                    # The task as the document holds it now, under the lock:
+                    # what the user left alone is saved as it is there, not
+                    # as the form read it (issue #656).
+                    current = tracker._get_task(main_project, task_name, task_id)
+                    if current is None:
+                        target, problem = None, _("Task not found.")
+                    else:
+                        values = _as_stored_where_untouched(
+                            values, touched, dict(current, main_project_name=main_project))
+                        problem = _task_fields_problem(values)
+                        if problem:
+                            target = None
+                    new_name = values["name"]
+                    # The Done box knows two states, the document three: a
+                    # task closed elsewhere shows as not done, and saving
+                    # 'open' for it would reopen it although nobody touched
+                    # the box. Left alone, the status is saved as it is.
+                    if "done" in touched or current is None:
+                        status = 'done' if values["done"] else 'open'
+                    else:
+                        status = current.get("status")
+                    final_due = values["due_date"].isoformat() if values["due_date"] else None
+                    final_start = values["start_date"].isoformat() if values["start_date"] else None
+                    if target is not None and target != main_project:
                         if _project_statuses().get(target, 'open') != 'open':
                             moved, problem = False, _("Project '{name}' has been closed.").format(name=target)
                         else:
@@ -5356,7 +5436,7 @@ def view_edit_task_form():
                         final_due,
                         values["today"],
                         values["note"],
-                        'done' if values["done"] else 'open',
+                        status,
                         recurring=values["recurring"],
                         frequency=values["frequency"],
                         userdefined_days=values["userdefined_days"],
