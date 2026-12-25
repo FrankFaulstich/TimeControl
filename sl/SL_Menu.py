@@ -670,6 +670,26 @@ def _cancel_task_form_cb(kind, menu):
     st.session_state.menu = menu
 
 
+def _delete_closed_tasks_cb(tasks, menu):
+    """
+    "Delete All" on the screen that deletes the closed tasks (issue #652).
+
+    It is given the tasks that screen listed - project and id of each - as
+    the run that drew it collected them, and deletes those, in one pass with
+    one save.
+    A task closed elsewhere since is not among them and stays; so does one
+    reopened since, and every task in the hidden project, which the screen
+    does not list. The count reported is the number actually deleted.
+    """
+    try:
+        count = st.session_state.tracker.delete_tasks(tasks, only_closed=True)
+    except (LockTimeout, OSError) as error:
+        _report_unsaved(error)
+        return
+    set_feedback(_("Successfully deleted {count} tasks.").format(count=count))
+    st.session_state.menu = menu
+
+
 def _leave_email_cb(menu):
     """
     Back from the e-mail assignment: the mails are fetched again on the
@@ -4398,7 +4418,7 @@ def view_delete_all_closed_tasks():
             closed_subs = st.session_state.tracker.list_tasks(main_project_name=mp_name, status_filter='closed')
             if closed_subs:
                 for sp in closed_subs:
-                    to_delete.append((mp_name, sp['task_name']))
+                    to_delete.append((mp_name, sp['task_name'], sp['id']))
     
     if not to_delete:
         st.info(_("No closed tasks found."))
@@ -4409,18 +4429,16 @@ def view_delete_all_closed_tasks():
     st.warning(_("Are you sure you want to delete {count} closed tasks? This action cannot be undone.").format(count=len(to_delete)))
     
     with st.expander(_("Show projects to delete")):
-        for mp, sp in to_delete:
+        for mp, sp, _task_id in to_delete:
             st.markdown(f"**{mp}** / {sp}")
 
-    if st.button(_("Delete All"), type="primary", use_container_width=True):
-        deleted_count = 0
-        for mp, sp in to_delete:
-            if st.session_state.tracker.delete_task(mp, sp):
-                deleted_count += 1
-        
-        set_feedback(_("Successfully deleted {count} tasks.").format(count=deleted_count))
-        navigate_to(st.session_state.context.get('return_to', 'task_mgmt'))
-        
+    # The tasks go to the callback as this run collected them: the ones listed
+    # above are the ones confirmed, by project and id, not by name (issue #652).
+    st.button(_("Delete All"), type="primary", use_container_width=True,
+              key="delete_all_closed_tasks_confirm", on_click=_delete_closed_tasks_cb,
+              args=([(mp, task_id) for mp, _sp, task_id in to_delete],
+                    st.session_state.context.get('return_to', 'task_mgmt')))
+
     st.button(_("Cancel"), use_container_width=True, key="delete_all_closed_tasks_cancel",
               on_click=nav_cb, args=(st.session_state.context.get('return_to', 'task_mgmt'),))
 

@@ -47,7 +47,7 @@ from tt.filelock import LockTimeout
 # The callbacks that only change the screen, and what each takes as the menu.
 NAVIGATING = {'nav_cb': 0, 'nav_fresh_cb': 0, '_leave_email_cb': 0, '_cancel_task_form_cb': 1}
 CALLBACKS = set(NAVIGATING) | {'_start_work_cb', '_mark_done_cb', '_stop_work_cb', '_daily_report_cb',
-                               '_today_priority_cb'}
+                               '_today_priority_cb', '_delete_closed_tasks_cb'}
 
 # Where the Back and Cancel buttons that return to where the user came from
 # are sent, in the tests that click them: a route no fixed target names.
