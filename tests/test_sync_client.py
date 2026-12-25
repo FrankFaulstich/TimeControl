@@ -943,7 +943,10 @@ class TestTheSnapshotEndpoint(unittest.TestCase):
     def heavy_document():
         """
         The shape of the document that outgrew the old 4 MiB: a few thousand
-        tasks, a good many with long notes - 5.3 MB in all.
+        tasks, a good many with long notes. 5.3 MB was refused for a week
+        (issue #592); this one is the size of the 6.1 MB data.json still
+        reported refused in issue #655, at its 41 projects - over 6 MB even
+        as a snapshot, which leaves out data.json's indentation.
         """
         note = 'Lange Notiz aus einer E-Mail, mit Umlauten: äöü ß. ' * 40
         return {'schema_version': 2, 'next_id': 3000, '_deleted': [],
@@ -953,7 +956,7 @@ class TestTheSnapshotEndpoint(unittest.TestCase):
                                          'task_name': 'Aufgabe %d' % t, 'note': note,
                                          'time_entries': []}
                                         for t in range(75)]}
-                             for p in range(35)]}
+                             for p in range(41)]}
 
     def test_a_document_of_a_few_megabytes_is_offered(self):
         """
@@ -963,7 +966,8 @@ class TestTheSnapshotEndpoint(unittest.TestCase):
         """
         document = self.heavy_document()
         size = len(json.dumps(document, ensure_ascii=False).encode('utf-8'))
-        self.assertGreater(size, 5 * 1024 * 1024, "the test document is too small to mean anything")
+        # More than the 6.1 MB of issue #655.
+        self.assertGreater(size, 6.1e6, "the test document is too small to mean anything")
         with patch('tt.sync_client.requests.post',
                    return_value=_Response({'ok': True, 'snapshot_seq': 12})) as post:
             result = sync_client.put_snapshot(12, document)
