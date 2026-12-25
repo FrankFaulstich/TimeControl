@@ -276,8 +276,9 @@ tc_check('two megabytes is taken, where a push of that size would not be',
          $status . ' ' . json_encode($body));
 
 // The document that outgrew the old limit of 4 MiB: a few thousand tasks, many
-// with long notes, 5.3 MB in all. Refused, it could never be compacted, and its
-// account filled up behind it until every push was refused as well.
+// with long notes. One of 5.3 MB was refused, could never be compacted, and its
+// account filled up behind it until every push was refused as well (issue
+// #592). This one is past the 6.1 MB of the data.json in issue #655.
 [$status, $body] = tc_request($base, 'POST', ['a' => 'push'], json_encode(['base_seq' => 6, 'ops' => [
     ['op' => 'task.set', 'lc' => 1000, 'uid' => sprintf('%016x', 2), 'f' => ['note' => 'one more']]]]),
     $token);
@@ -285,7 +286,7 @@ tc_check('(a change, so there is something new to compact)', $status === 200 && 
          $status . ' ' . json_encode($body));
 $heavy = $document;
 $heavy['projects'][0]['tasks'] = [];
-for ($t = 0; $t < 2600; $t++) {
+for ($t = 0; $t < 3000; $t++) {
     $heavy['projects'][0]['tasks'][] = [
         'uid' => sprintf('%016x', 100 + $t), 'id' => $t + 1, 'task_name' => 'Aufgabe ' . $t,
         'note' => str_repeat('Lange Notiz aus einer E-Mail, mit Umlauten: äöü ß. ', 38),
@@ -295,7 +296,7 @@ for ($t = 0; $t < 2600; $t++) {
 $heavyJson = json_encode($heavy, JSON_UNESCAPED_UNICODE);
 [$status, $body] = tc_request($base, 'POST', ['a' => 'snapshot', 'seq' => 7], $heavyJson, $token);
 tc_check(sprintf('a document of %.1f MB, the size that was refused, is taken', strlen($heavyJson) / 1e6),
-         strlen($heavyJson) > 5 * 1024 * 1024 && $status === 200 && ($body['snapshot_seq'] ?? 0) === 7,
+         strlen($heavyJson) > 6100000 && $status === 200 && ($body['snapshot_seq'] ?? 0) === 7,
          $status . ' ' . json_encode($body));
 [$status, $body, $raw] = tc_request($base, 'GET', ['a' => 'snapshot'], null, $token);
 tc_check('and handed back as it was sent',
