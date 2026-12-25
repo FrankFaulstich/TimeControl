@@ -549,11 +549,11 @@ class Outbox:
         """
         Adds one operation to the queue and returns the number it was given.
 
-        :param op: One of the operation names the server accepts.
         A change refused because the queue is full is recorded first (see
         refused()), so that whoever swallows the exception - TimeTracker's
         _emit() does - does not swallow the only trace of it.
 
+        :param op: One of the operation names the server accepts.
         :raises OutboxFull: when the changes made here that are waiting have
                     reached the limit. An offered document does not count.
         :raises LockTimeout: when another process holds the queue too long.
