@@ -160,7 +160,9 @@ class TestTheButtonsKeepTheNote(unittest.TestCase):
         app = self._open('today_view')
         self.assertTrue(self._notice(app))
         self.patched['check_for_updates'].return_value = None
+        # An hour later, which the note of the last request has not lasted.
         update._release_check.asked_at -= update.UPDATE_CHECK_INTERVAL
+        os.remove(update.LAST_CHECK_FILE)
         for menu in ('task_planning', 'settings'):
             app.session_state['menu'] = menu
             app.run()

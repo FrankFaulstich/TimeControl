@@ -13,6 +13,8 @@ media/
 # The version this installation was rolled back from (update.py). It belongs
 # to the installation, like data.json.
 declined_update.json
+# When it last asked GitHub for a new one (update.py), likewise.
+last_update_check.json
 
 # PyInstaller build output (see TimeControl.spec)
 /build/
