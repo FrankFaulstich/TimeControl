@@ -361,14 +361,29 @@ class TestTheFieldsThemselves(TaskFormTestCase):
         self.assertEqual(self.field('new', 'frequency', 'selectbox').options,
                          ['daily', 'on all business days', 'weekly', 'monthly', 'userdefined'])
 
-    def test_and_in_the_interface_s_language(self):
+    def speak(self, language):
         with open('config.json', 'w', encoding='utf-8') as handle:
-            json.dump({'language': 'de', 'data_file': 'data.json', 'mcp_server_enabled': False}, handle)
+            json.dump({'language': language, 'data_file': 'data.json', 'mcp_server_enabled': False}, handle)
         sys.modules.pop('i18n', None)
+
+    def test_and_in_the_interface_s_language(self):
+        self.speak('de')
         self.open_add()
         self.assertEqual(self.field('new', 'frequency', 'selectbox').options,
                          ['täglich', 'an allen Geschäftstagen', 'wöchentlich', 'monatlich',
                           'benutzerdefiniert'])
+
+    def test_and_in_french(self):
+        """Where the last of them and both labels were the texts of other messages (issue #678)."""
+        self.speak('fr')
+        for kind, open_form in (('new', self.open_add), ('edit', lambda: self.open_edit('Alpha'))):
+            with self.subTest(form=kind):
+                open_form()
+                self.assertEqual(self.field(kind, 'frequency', 'selectbox').options,
+                                 ['quotidien', 'tous les jours ouvrables', 'hebdomadaire', 'mensuel',
+                                  'personnalisé'])
+                self.assertEqual(self.field(kind, 'userdefined_days', 'number_input').label, 'Jours')
+                self.assertEqual(self.field(kind, 'note', 'text_area').label, 'Notes (Markdown)')
 
     def test_what_is_disabled_when(self):
         self.open_add()

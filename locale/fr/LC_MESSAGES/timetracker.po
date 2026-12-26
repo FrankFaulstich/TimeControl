@@ -70,7 +70,7 @@ msgstr "Gestion des projets et des tâches"
 
 #: sl/SL_Menu.py:655 sl/SL_Menu.py:1422
 msgid "Main Project Management"
-msgstr "Gestion du projet principal"
+msgstr "Gestion des projets principaux"
 
 #: sl/SL_Menu.py:656 sl/SL_Menu.py:1438 sl/SL_Menu.py:2033
 msgid "Add Project"
@@ -165,7 +165,7 @@ msgstr "Promouvoir la tâche en projet"
 
 #: sl/SL_Menu.py:723 sl/SL_Menu.py:1262
 msgid "E-Mail Task Assignment"
-msgstr "Attribution des tâches par e-mail"
+msgstr "Attribution des tâches issues d'e-mails"
 
 #: sl/SL_Menu.py:728 sl/SL_Menu.py:933 sl/SL_Menu.py:1017 sl/SL_Menu.py:1224
 msgid "Start work on task"
@@ -250,7 +250,7 @@ msgstr "Tâches non planifiées"
 
 #: sl/SL_Menu.py:863
 msgid "All"
-msgstr "Tous"
+msgstr "Toutes"
 
 #: sl/SL_Menu.py:870
 msgid "Filter"
@@ -295,7 +295,7 @@ msgstr "Terminé"
 
 #: sl/SL_Menu.py:1005 sl/SL_Menu.py:1195
 msgid "Due"
-msgstr "Due"
+msgstr "Échéance"
 
 #: sl/SL_Menu.py:1054
 msgid "No tasks found."
@@ -374,7 +374,7 @@ msgstr "{remaining} e-mails sur {total} restants à traiter"
 
 #: sl/SL_Menu.py:1305
 msgid "No unassigned email tasks available."
-msgstr "Aucune tâche par e-mail non attribuée disponible."
+msgstr "Aucune tâche issue d'un e-mail en attente d'attribution."
 
 #: sl/SL_Menu.py:1317
 msgid "Assign Project"
@@ -514,7 +514,7 @@ msgstr "Échec de la connexion ({code})."
 
 #: sl/SL_Menu.py:1594
 msgid "Change Language"
-msgstr "1. Changer de langue"
+msgstr "Changer de langue"
 
 #: sl/SL_Menu.py:1612
 msgid "Select Language"
@@ -963,7 +963,7 @@ msgstr "La tâche '{sub_name}' dans '{main_name}' a été fermée."
 
 #: sl/SL_Menu.py:2084 sl/SL_Menu.py:2129 sl/SL_Menu.py:2175
 msgid "Error: Main project or task not found."
-msgstr "Erreur : projet ou tâche principal introuvable."
+msgstr "Erreur : projet principal ou tâche introuvable."
 
 #: sl/SL_Menu.py:2108
 #, python-brace-format
@@ -1044,7 +1044,7 @@ msgid ""
 "Are you sure you want to delete {count} closed tasks? This action cannot be "
 "undone."
 msgstr ""
-"Êtes-vous sûr de vouloir supprimer{count}tâches fermées ? Cette action ne "
+"Êtes-vous sûr de vouloir supprimer {count} tâches fermées ? Cette action ne "
 "peut pas être annulée."
 
 #: sl/SL_Menu.py:2312
@@ -1058,7 +1058,7 @@ msgstr "Supprimer tout"
 #: sl/SL_Menu.py:2322
 #, python-brace-format
 msgid "Successfully deleted {count} tasks."
-msgstr "Tâches {count} supprimées avec succès."
+msgstr "{count} tâches supprimées avec succès."
 
 #: sl/SL_Menu.py:2348
 #, python-brace-format
@@ -1075,7 +1075,7 @@ msgstr ""
 
 #: sl/SL_Menu.py:2361
 msgid "Promote to Project"
-msgstr "Promouvoir vers le projet"
+msgstr "Promouvoir en projet"
 
 #: sl/SL_Menu.py:2385 sl/SL_Menu.py:2449
 msgid "closed"
@@ -1197,7 +1197,7 @@ msgstr "Sélectionner le projet à rétrograder"
 
 #: sl/SL_Menu.py:2641
 msgid "No other projects available to demote into."
-msgstr "Aucun autre projet disponible pour rétrograder."
+msgstr "Aucun autre projet disponible comme projet cible."
 
 #: sl/SL_Menu.py:2644
 #, python-brace-format
@@ -1262,7 +1262,7 @@ msgstr "tous les jours ouvrables"
 
 #: sl/SL_Menu.py:2762 sl/SL_Menu.py:2933
 msgid "userdefined"
-msgstr "défini par l'utilisateur"
+msgstr "personnalisé"
 
 #: sl/SL_Menu.py:2762 sl/SL_Menu.py:2933
 msgid "weekly"
@@ -1388,7 +1388,7 @@ msgstr "Résultat du rapport"
 
 #: sl/SL_Menu.py:3250
 msgid "Export Report"
-msgstr "Rapport d'exportation"
+msgstr "Exporter le rapport"
 
 #: tt/TimeTracker.py:191
 #, python-brace-format
@@ -1407,7 +1407,7 @@ msgstr "Installation de {package}..."
 #: tt/TimeTracker.py:217
 #, python-brace-format
 msgid "Failed to install {package}. Continuing without it."
-msgstr "Échec de l'installation de {package}. Continuer sans cela."
+msgstr "Échec de l'installation de {package}. Poursuite sans ce paquet."
 
 #: tt/TimeTracker.py:220
 #, python-brace-format
@@ -1438,7 +1438,7 @@ msgid ""
 "Warning: Some dependencies could not be installed: {packages}"
 msgstr ""
 "\n"
-"Attention : Certaines dépendances n'ont pas pu être installées :{packages}"
+"Attention : Certaines dépendances n'ont pas pu être installées : {packages}"
 
 #: tt/TimeTracker.py:230
 #, python-brace-format
@@ -1473,7 +1473,7 @@ msgstr "{hours} heures ({dlp} DLP)"
 #: tt/TimeTracker.py:1224 tt/TimeTracker.py:1269
 #, python-brace-format
 msgid "Source main project '{name}' not found."
-msgstr "Source du projet principal '{name}' introuvable."
+msgstr "Projet principal source '{name}' introuvable."
 
 #: tt/TimeTracker.py:1226
 #, python-brace-format
@@ -1565,7 +1565,7 @@ msgid ""
 "**Total Daily Time: {hours} hours**"
 msgstr ""
 "\n"
-"**Durée quotidienne totale :{hours}heures**"
+"**Durée quotidienne totale : {hours} heures**"
 
 #: tt/TimeTracker.py:1896 tt/TimeTracker.py:2209
 #, python-brace-format
@@ -1703,8 +1703,7 @@ msgstr "Erreur lors de la recherche de mises à jour : {error}"
 msgid "An unexpected error occurred while checking for updates: {error}"
 msgstr ""
 "Une erreur inattendue s'est produite lors de la recherche de mises à jour : "
-"{error}Une erreur inattendue s'est produite lors de la recherche de mises à "
-"jour : {error}"
+"{error}"
 
 #: update.py:141
 msgid "Downloading update..."
@@ -1781,8 +1780,8 @@ msgid ""
 "Skipping user data file: {filename}. It will not be overwritten during "
 "restore."
 msgstr ""
-"Ignorer le fichier de données utilisateur : {filename}. Il ne sera pas "
-"écrasé lors de la restauration."
+"Fichier de données utilisateur ignoré : {filename}. Il ne sera pas écrasé "
+"lors de la restauration."
 
 #: update.py:286
 msgid "Previous version restored successfully."
@@ -3091,7 +3090,9 @@ msgid "Start date"
 msgstr "Date de début"
 
 msgid "From this day until the due date the task is listed under Today's Tasks."
-msgstr "De ce jour jusqu'à la date d'échéance, la tâche figure sous « Today's Tasks »."
+msgstr ""
+"De ce jour jusqu'à la date d'échéance, la tâche figure sous « Tâches du "
+"jour »."
 
 msgid "The start date cannot be after the due date."
 msgstr "La date de début ne peut pas être postérieure à la date d'échéance."

@@ -230,7 +230,7 @@ msgstr "Tareas de hoy"
 #: sl/SL_Menu.py:858 sl/SL_Menu.py:878 sl/SL_Menu.py:944 sl/SL_Menu.py:1028
 #: sl/SL_Menu.py:1377 sl/SL_Menu.py:2743 sl/SL_Menu.py:2914
 msgid "Today"
-msgstr "hoy"
+msgstr "Hoy"
 
 #: sl/SL_Menu.py:859 sl/SL_Menu.py:879
 msgid "Tomorrow"
@@ -299,7 +299,7 @@ msgstr "Vencimiento"
 
 #: sl/SL_Menu.py:1054
 msgid "No tasks found."
-msgstr "No Tareas encontradas."
+msgstr "No se encontraron tareas."
 
 #: sl/SL_Menu.py:1083 sl/SL_Menu.py:3048
 msgid "Current Active Work"
@@ -1002,7 +1002,7 @@ msgstr "No se encontraron tareas en '{name}'."
 
 #: sl/SL_Menu.py:2207
 msgid "No other projects available to move to."
-msgstr "No hay otros proyectos disponibles para mudarse."
+msgstr "No hay otros proyectos disponibles a los que mover la tarea."
 
 #: sl/SL_Menu.py:2218 sl/SL_Menu.py:2643
 msgid "Select Target Project"
@@ -1045,8 +1045,8 @@ msgid ""
 "Are you sure you want to delete {count} closed tasks? This action cannot be "
 "undone."
 msgstr ""
-"¿Está seguro de que desea eliminar{count}tareas cerradas? Esta acción no se "
-"puede deshacer."
+"¿Está seguro de que desea eliminar {count} tareas cerradas? Esta acción no "
+"se puede deshacer."
 
 #: sl/SL_Menu.py:2312
 msgid "Show projects to delete"
@@ -1059,7 +1059,7 @@ msgstr "Eliminar todo"
 #: sl/SL_Menu.py:2322
 #, python-brace-format
 msgid "Successfully deleted {count} tasks."
-msgstr "Tareas {count} eliminadas correctamente."
+msgstr "Se eliminaron {count} tareas correctamente."
 
 #: sl/SL_Menu.py:2348
 #, python-brace-format
@@ -1110,7 +1110,8 @@ msgstr "El nuevo nombre es el mismo que el antiguo."
 #: sl/SL_Menu.py:2418
 #, python-brace-format
 msgid "Project '{old_name}' successfully renamed to '{new_name}'."
-msgstr "El proyecto '{old_name}' se renombra exitosamente a '{new_name}'."
+msgstr ""
+"El proyecto '{old_name}' se ha renombrado correctamente a '{new_name}'."
 
 #: sl/SL_Menu.py:2422
 #, python-brace-format
@@ -1199,7 +1200,7 @@ msgstr "Seleccionar proyecto para degradar"
 
 #: sl/SL_Menu.py:2641
 msgid "No other projects available to demote into."
-msgstr "No hay otros proyectos disponibles para degradar."
+msgstr "No hay otros proyectos disponibles en los que incluir este como tarea."
 
 #: sl/SL_Menu.py:2644
 #, python-brace-format
@@ -1355,7 +1356,7 @@ msgstr "Tarea"
 
 #: sl/SL_Menu.py:3058
 msgid "Started at"
-msgstr "Comenzó en"
+msgstr "Comenzó el"
 
 #: sl/SL_Menu.py:3059 tt/TimeTracker.py:1955
 msgid "Duration"
@@ -1407,7 +1408,7 @@ msgstr "Instalando {package}..."
 #: tt/TimeTracker.py:217
 #, python-brace-format
 msgid "Failed to install {package}. Continuing without it."
-msgstr "No se pudo instalar {package}. Continuar sin él."
+msgstr "No se pudo instalar {package}. Se continúa sin él."
 
 #: tt/TimeTracker.py:220
 #, python-brace-format
@@ -1437,7 +1438,7 @@ msgid ""
 "Warning: Some dependencies could not be installed: {packages}"
 msgstr ""
 "\n"
-"Advertencia: No se pudieron instalar algunas dependencias:{packages}"
+"Advertencia: No se pudieron instalar algunas dependencias: {packages}"
 
 #: tt/TimeTracker.py:230
 #, python-brace-format
@@ -1562,7 +1563,7 @@ msgid ""
 "**Total Daily Time: {hours} hours**"
 msgstr ""
 "\n"
-"**Tiempo diario total:{hours}horas**"
+"**Tiempo diario total: {hours} horas**"
 
 #: tt/TimeTracker.py:1896 tt/TimeTracker.py:2209
 #, python-brace-format
@@ -3133,7 +3134,9 @@ msgid "Start date"
 msgstr "Fecha de inicio"
 
 msgid "From this day until the due date the task is listed under Today's Tasks."
-msgstr "Desde ese día hasta la fecha de vencimiento, la tarea aparece en «Today's Tasks»."
+msgstr ""
+"Desde ese día hasta la fecha de vencimiento, la tarea aparece en «Tareas de "
+"hoy»."
 
 msgid "The start date cannot be after the due date."
 msgstr "La fecha de inicio no puede ser posterior a la fecha de vencimiento."
@@ -3251,7 +3254,10 @@ msgid "Your other devices then need this same passphrase, and the config.json fr
 msgstr "Tus otros dispositivos necesitarán entonces esta misma frase de contraseña y el config.json de este, que lleva la sal."
 
 msgid "Off. This account has been encrypted before, so switching it back on uses the same passphrase as then - nothing is asked for again. What is on the server from the meantime was sent unencrypted."
-msgstr "Desactivado. Esta cuenta ya estuvo cifrada; al volver a activarla se usa la misma frase de contraseña de entonces y no se pregunta nada de nuevo. Lo que se envió al servidor mientras tanto fue sin cifrar."
+msgstr ""
+"Desactivado. Esta cuenta ya estuvo cifrada; al volver a activar el cifrado "
+"se usa la misma frase de contraseña de entonces y no se pregunta nada de "
+"nuevo. Lo que se envió al servidor mientras tanto se envió sin cifrar."
 
 msgid "Switch encryption back on"
 msgstr "Volver a activar el cifrado"

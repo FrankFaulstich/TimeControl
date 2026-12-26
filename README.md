@@ -396,6 +396,8 @@ Add the new entries to each `.po` by hand rather than through `msgmerge`: it mar
 msgfmt --check-format --statistics -o locale/de/LC_MESSAGES/timetracker.mo locale/de/LC_MESSAGES/timetracker.po
 ```
 
+`--check-format` compares the placeholders only of entries flagged `#, python-brace-format`. `tests/test_catalogs.py` reads every entry of the compiled catalogues and fails if a translation has other placeholders than its message or something stuck to one, if it lacks or adds a line break at either end or a `#`, `**`, `1.` or `-` at the start, if another message has the same one, or if it leaves a name in English that has a translation. Two messages that rightly read the same in a language are listed there. Neither finds a wrong meaning — have somebody read it who speaks the language.
+
 ---
 
 ## Data Storage 🗄️
