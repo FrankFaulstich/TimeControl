@@ -273,23 +273,23 @@ class TestTheTodayList(_App, unittest.TestCase):
 
     def test_start(self):
         self._open()
-        self._click('start_today_task_Alpha_One_0')
+        self._click('start_today_task_Alpha_One_%d_0' % self.ids['One'])
         self.assertEqual(self.app.session_state['menu'], 'today_view')
         work = TimeTracker('data.json', op_outbox=NoOutbox()).get_current_work()
         self.assertEqual((work['task_name'], work['id']), ('One', self.ids['One']))
         # Drawn in the same run: the row's ▶ is disabled now.
-        self.assertTrue(self.app.button(key='start_today_task_Alpha_One_0').disabled)
+        self.assertTrue(self.app.button(key='start_today_task_Alpha_One_%d_0' % self.ids['One']).disabled)
 
     def test_done(self):
         self._open()
-        self._click('done_today_task_Alpha_Two_1')
+        self._click('done_today_task_Alpha_Two_%d_1' % self.ids['Two'])
         statuses = {t['task_name']: t['status'] for t in self._tasks('Alpha')}
         self.assertEqual(statuses, {'One': 'open', 'Two': 'done'})
-        self.assertTrue(self.app.button(key='done_today_task_Alpha_Two_1').disabled)
+        self.assertTrue(self.app.button(key='done_today_task_Alpha_Two_%d_1' % self.ids['Two']).disabled)
 
     def test_edit(self):
         self._open()
-        self._click('edit_today_task_Alpha_Two_1')
+        self._click('edit_today_task_Alpha_Two_%d_1' % self.ids['Two'])
         self.assertEqual(self.app.session_state['menu'], 'edit_task_form')
         context = self.app.session_state['context']
         self.assertEqual((context['selected_main'], context['selected_task'],
@@ -325,7 +325,7 @@ class TestTheTodayList(_App, unittest.TestCase):
         self._open()
         TimeTracker('data.json', op_outbox=NoOutbox()).update_task(
             'Alpha', 'One', frequency='daily', task_id=self.ids['One'])
-        self._click('done_today_task_Alpha_One_0')
+        self._click('done_today_task_Alpha_One_%d_0' % self.ids['One'])
         tasks = [t for t in self._tasks('Alpha') if t['task_name'] == 'One']
         self.assertEqual(sorted(t['status'] for t in tasks), ['done', 'open'])
         following = next(t for t in tasks if t['status'] == 'open')
@@ -338,10 +338,10 @@ class TestTheTodayList(_App, unittest.TestCase):
         tracker = self.app.session_state['tracker']
         with mock.patch.object(tracker, 'start_work', side_effect=LockTimeout('the file is busy')), \
                 mock.patch.object(tracker, 'update_task', side_effect=OSError('the disk is full')):
-            self._click('start_today_task_Alpha_One_0')
+            self._click('start_today_task_Alpha_One_%d_0' % self.ids['One'])
             self.assertIn(BUSY,
                           [e.value for e in self.app.error])
-            self._click('done_today_task_Alpha_Two_1')
+            self._click('done_today_task_Alpha_Two_%d_1' % self.ids['Two'])
             self.assertIn('The change could not be saved: the disk is full',
                           [e.value for e in self.app.error])
         self.assertEqual({t['status'] for t in self._tasks('Alpha')}, {'open'})

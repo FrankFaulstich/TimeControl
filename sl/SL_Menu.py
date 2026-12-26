@@ -1653,6 +1653,7 @@ def _task_planning_body():
     # a long list drew a row of widgets for every one of its tasks.
     rows_left = _rows_to_draw("task_planning_rows", planning_filter)
     rows_shown = 0
+    row_keys = set()    # for all days or groups together, see _row_key()
 
     if tasks:
         if planning_filter == 'weekly':
@@ -1679,6 +1680,7 @@ def _task_planning_body():
                     rows_shown += len(day_rows)
                     # Layout für jede Aufgabe mit Bearbeiten-Button
                     for t_idx, task in enumerate(day_rows):
+                        row_key = _row_key(task, t_idx, row_keys)
                         col_task, col_start_btn, col_edit_btn, col_today_btn, col_done_btn = st.columns([10, 1, 1, 1, 1])
                         with col_task:
                             name = task['task_name']
@@ -1692,18 +1694,18 @@ def _task_planning_body():
                             marker = task_marker(is_active, is_done)
                             st.markdown(f"{marker}**{task['main_project_name']}**: {display_name}{today_info}{recurring_info}{priority_info}")
                         with col_start_btn:
-                            if st.button("▶", key=f"start_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=is_active or task.get('status') == 'done'):
+                            if st.button("▶", key=f"start_task_planning_weekly_{row_key}", disabled=is_active or task.get('status') == 'done'):
                                 st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
                                 st.rerun()
                         with col_edit_btn:
-                            if st.button("✎", key=f"edit_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}"):
+                            if st.button("✎", key=f"edit_task_planning_weekly_{row_key}"):
                                 st.session_state.context['selected_main'] = task['main_project_name']
                                 st.session_state.context['selected_task'] = task['task_name']
                                 st.session_state.context['selected_task_id'] = task.get('id')
                                 st.session_state.context['return_to'] = 'task_planning'
                                 navigate_to('edit_task_form')
                         with col_today_btn:
-                            if st.button("★", key=f"today_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=task.get('today', False)):
+                            if st.button("★", key=f"today_task_planning_weekly_{row_key}", disabled=task.get('today', False)):
                                 # The same call as the grouped list's star
                                 # below, so that both follow one rule. This
                                 # list holds no overdue task - its tasks are
@@ -1713,7 +1715,7 @@ def _task_planning_body():
                                     task['main_project_name'], task['task_name'], task_id=task.get('id'))
                                 st.rerun()
                         with col_done_btn:
-                            if st.button("✓", key=f"done_task_planning_weekly_{task['main_project_name']}_{task['task_name']}_{t_idx}", disabled=is_done):
+                            if st.button("✓", key=f"done_task_planning_weekly_{row_key}", disabled=is_done):
                                 st.session_state.tracker.update_task(
                                     task['main_project_name'],
                                     task['task_name'],
@@ -1798,6 +1800,7 @@ def _task_planning_body():
                     # drops this expander's key later in the visit.
                     try:
                         for t_idx, task in enumerate(drawn):
+                            row_key = _row_key(task, t_idx, row_keys)
                             col_task, col_start_btn, col_edit_btn, col_today_btn, col_done_btn = st.columns([10, 1, 1, 1, 1])
                             with col_task:
                                 name = task['task_name']
@@ -1813,18 +1816,18 @@ def _task_planning_body():
                                 marker = task_marker(is_active, is_done)
                                 st.markdown(f"{marker}{display_name}{due_info}{today_info}{recurring_info}{priority_info}")
                             with col_start_btn:
-                                if st.button("▶", key=f"start_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=is_active or status == 'done'):
+                                if st.button("▶", key=f"start_task_planning_{row_key}", disabled=is_active or status == 'done'):
                                     st.session_state.tracker.start_work(task['main_project_name'], task_id=task.get('id'))
                                     st.rerun()
                             with col_edit_btn:
-                                if st.button("✎", key=f"edit_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}"):
+                                if st.button("✎", key=f"edit_task_planning_{row_key}"):
                                     st.session_state.context['selected_main'] = task['main_project_name']
                                     st.session_state.context['selected_task'] = task['task_name']
                                     st.session_state.context['selected_task_id'] = task.get('id')
                                     st.session_state.context['return_to'] = 'task_planning'
                                     navigate_to('edit_task_form')
                             with col_today_btn:
-                                if st.button("★", key=f"today_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=task.get('today', False)):
+                                if st.button("★", key=f"today_task_planning_{row_key}", disabled=task.get('today', False)):
                                     # An overdue open task - the Overdue
                                     # filter lists them, and so does All - is
                                     # made due today as well, or the sweep
@@ -1836,7 +1839,7 @@ def _task_planning_body():
                                         task['main_project_name'], task['task_name'], task_id=task.get('id'))
                                     st.rerun()
                             with col_done_btn:
-                                if st.button("✓", key=f"done_task_planning_{main_proj_name}_{task['task_name']}_{t_idx}", disabled=is_done):
+                                if st.button("✓", key=f"done_task_planning_{row_key}", disabled=is_done):
                                     st.session_state.tracker.update_task(
                                         task['main_project_name'],
                                         task['task_name'],
@@ -2814,6 +2817,33 @@ def _priority_mark(task):
     return f" 🔺{priority}" if priority > 0 else ""
 
 
+def _row_key(task, t_idx, taken):
+    """
+    What tells the keys of one task row's buttons from every other row's
+    (issue #677). A button's key is what it does, "start_today_task_" say -
+    the stylesheet finds the buttons by that - and then this.
+
+    The names do not do it alone: project 'a' with task 'b_c' and 'a_b' with
+    task 'c' are both a_b_c, and a project can hold two tasks of one name.
+    Nor does the row's position, which every project group and every day of
+    the Weekly overview counts from 0. The task's id does, unless the file
+    holds one twice, which nothing repairs. So a key that this list has
+    already is made another one: two buttons with one key in one run are an
+    error that takes the rest of the page with it, in every run from then on.
+
+    :param task: The row's task, as list_tasks() returns it.
+    :param t_idx: The row's position in its project group or its day.
+    :param taken: The set of what this returned for the rows drawn before in
+                  this run, to which this one is added.
+    :return: The end of the row's keys.
+    """
+    key = f"{task['main_project_name']}_{task['task_name']}_{task.get('id')}_{t_idx}"
+    while key in taken:
+        key += "_again"
+    taken.add(key)
+    return key
+
+
 def _today_priority_key(task, t_idx):
     """
     The key of a today-view row's priority field.
@@ -3076,6 +3106,7 @@ def _today_tasks_body():
             st.session_state.today_view_group_choices,
             _default_group_states(today_tasks_grouped, current_work),
             groups_drawn)
+        row_keys = set()    # for all groups together, see _row_key()
         for main_proj_name, sub_tasks in today_tasks_grouped.items(): # Grouped by main project
             expander_key = expander_prefix + main_proj_name
             is_expanded = group_states[main_proj_name]
@@ -3103,6 +3134,7 @@ def _today_tasks_body():
                     # them.
                     drawn = sub_tasks if is_expanded else ()
                     for t_idx, task in enumerate(drawn): # Iterate through tasks in the group
+                        row_key = _row_key(task, t_idx, row_keys)
                         col_task, col_priority, col_start_btn, col_edit_btn, col_done_btn = st.columns([7, 3, 1, 1, 1])
                         with col_task:
                             name = task['task_name']
@@ -3136,18 +3168,18 @@ def _today_tasks_body():
                         # Callbacks, so that a click costs one run rather
                         # than two (issue #648).
                         with col_start_btn:
-                            st.button("▶", key=f"start_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
+                            st.button("▶", key=f"start_today_task_{row_key}",
                                       disabled=is_active or status == 'done',
                                       on_click=_start_work_cb, args=(task['main_project_name'], task.get('id')))
                         with col_edit_btn:
-                            st.button("✎", key=f"edit_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
+                            st.button("✎", key=f"edit_today_task_{row_key}",
                                       on_click=nav_cb, args=('edit_task_form',),
                                       kwargs={'selected_main': task['main_project_name'],
                                               'selected_task': task['task_name'],
                                               'selected_task_id': task.get('id'),
                                               'return_to': 'today_view'})
                         with col_done_btn:
-                            st.button("✓", key=f"done_today_task_{task['main_project_name']}_{task['task_name']}_{t_idx}",
+                            st.button("✓", key=f"done_today_task_{row_key}",
                                       disabled=is_done, on_click=_mark_done_cb,
                                       args=(task['main_project_name'], task['task_name'], task.get('id')))
                 finally:
