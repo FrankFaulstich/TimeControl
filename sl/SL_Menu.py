@@ -744,6 +744,22 @@ def set_feedback(message, type='success'):
     """
     st.session_state.feedback = {'message': _readable(message), 'type': type}
 
+def _note_section_choice(section_key, widget_key):
+    """
+    Notes the state the user gave a settings section by clicking its header.
+
+    The expander's on_change, called before the run that the click starts. A
+    form saved in a section above ends that run with st.rerun() before the
+    clicked section is reached, and Streamlit 1.55 then drops the click;
+    noted here, it outlasts that run (issue #679).
+
+    :param section_key: The section's name in settings_expanded_sections.
+    :param widget_key: The key of its expander, which holds the state clicked.
+    """
+    state = st.session_state.get(widget_key)
+    if state is not None:
+        st.session_state.setdefault('settings_expanded_sections', {})[section_key] = state
+
 @contextlib.contextmanager
 def _settings_section(section_key, label):
     """
@@ -751,32 +767,30 @@ def _settings_section(section_key, label):
     an on_change other than the default, "ignore", is required for
     st.expander to track its state in st.session_state[key] at all
     ("ignore" makes it a purely client-side toggle Python never learns
-    about) - here on_change="rerun" - and that state is then
+    about) - here _note_section_choice() - and that state is then
     mirrored into a plain session-state dict because the expander's own
     (key-bound) state would otherwise reset to collapsed every time a
     different top-level view is shown (e.g. navigating to "Main Menu") and
     this one is returned to.
 
-    Unlike the project groups, a section still gets its remembered state
-    as expanded=, which is part of the element's identity: the run after a
-    click on its header draws it as a different element, so the next click
-    on that header goes to the element that is gone and is lost, unless
-    some other run came in between. Nothing reruns this view by itself, so
-    that is every second click on the same header, however long the user
-    waits (see _settle_group_states()).
+    As with the project groups, the remembered state goes back to the
+    expander through its key and not as expanded=: that argument is part of
+    the element's identity, so a section given its state that way was drawn
+    as a different element after a click on its header, and every second
+    click on the same header was lost (issue #679, see
+    _settle_group_states()).
 
-    The mirror-update has to run in a `finally`: saving a section's form
-    calls st.rerun() while still inside the `with` block below (to show the
-    "saved" feedback message), which raises an exception that unwinds
-    straight through this generator - without `finally`, that skips the
-    mirror-update and the section snaps shut on save instead of staying
-    open to show the result.
+    A click is in the mirror before the run, by the callback. The state the
+    section was drawn with goes there as well, in a `finally` as with the
+    groups, since the run can end inside the section - saving its form calls
+    st.rerun() - and the mirror is what the key is set from in the next one.
     """
     if "settings_expanded_sections" not in st.session_state:
         st.session_state.settings_expanded_sections = {}
     widget_key = f"settings_expander_{section_key}"
-    is_expanded = st.session_state.settings_expanded_sections.get(section_key, False)
-    with st.expander(label, expanded=is_expanded, key=widget_key, on_change="rerun") as section:
+    st.session_state[widget_key] = st.session_state.settings_expanded_sections.get(section_key, False)
+    with st.expander(label, expanded=False, key=widget_key,
+                     on_change=_note_section_choice, args=(section_key, widget_key)) as section:
         try:
             yield section
         finally:
