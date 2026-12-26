@@ -132,11 +132,18 @@ def request_restart():
 # A request that fails is no answer, and is not kept as one: "no update" for
 # an hour would take a notice already showing away from every tab, because
 # the Wi-Fi dropped for a moment. The last answer stands, and GitHub is asked
-# again after UPDATE_RETRY_INTERVAL - twelve times an hour at most while it
+# again after UPDATE_RETRY_INTERVAL - six times an hour at most while it
 # cannot be reached, still well within the sixty.
+#
+# Nor is GitHub asked sooner than that because the application was started
+# again (issue #661). What is kept here ends with the process, and the
+# launcher, which asks on the way out, is another process anyway - so a few
+# minutes with the application were two requests, however few. Both ask
+# through check_for_updates_if_due() now, which notes every request in
+# LAST_CHECK_FILE.
 
 UPDATE_CHECK_INTERVAL = 60 * 60   # seconds - how long an answer is good for
-UPDATE_RETRY_INTERVAL = 5 * 60    # seconds - how soon to ask again when there was none
+UPDATE_RETRY_INTERVAL = 10 * 60   # seconds - how soon GitHub may be asked again at all
 
 
 class _ReleaseCheck:
@@ -181,7 +188,9 @@ def known_update(current_version_str):
     first to ask again, and a later call returns what it brings. There is
     never more than one request under way, and never more than one per
     UPDATE_CHECK_INTERVAL - or per UPDATE_RETRY_INTERVAL while GitHub gives
-    no answer, in which case the last one stands.
+    no answer, in which case the last one stands. Right after a start the
+    thread may find that GitHub was asked only just before it, and what it
+    brings is the answer from then - see check_for_updates_if_due().
 
     :param current_version_str: The version this process is running.
     :return: The last answer, or None.
@@ -206,9 +215,9 @@ def known_update(current_version_str):
 
 def _ask_in_background(check, version):
     """known_update()'s thread: asks GitHub once and keeps the answer in `check`."""
-    answer = None
+    answer, age = None, 0
     try:
-        found = check_for_updates(version, unanswered=None)
+        found, age = check_for_updates_if_due(version)
         if found is not None:
             is_available, new_version, url = found
             answer = ({'available': True, 'version': new_version, 'url': url} if is_available
@@ -223,10 +232,117 @@ def _ask_in_background(check, version):
             check.asking = False
             # Not if the version running is no longer the one asked about.
             if check.version == version:
+                check.asked_at = time.monotonic() - age
                 if answer is not None:
                     check.answer, check.ask_again_after = answer, UPDATE_CHECK_INTERVAL
                 else:
                     check.ask_again_after = UPDATE_RETRY_INTERVAL
+
+
+# When GitHub was last asked, and what it said. A file of its own beside the
+# application, and left out of the backup before an update, for the reasons
+# DECLINED_UPDATE_FILE is.
+LAST_CHECK_FILE = "last_update_check.json"
+
+
+def check_for_updates_if_due(current_version_str):
+    """
+    check_for_updates(), unless GitHub was asked less than
+    UPDATE_RETRY_INTERVAL ago - then what it said that time.
+
+    For the checks the application makes by itself: the interface's, through
+    known_update(), and the launcher's on the way out. The note they share is
+    about one version, one repository and one kind of build; the answer for
+    any other is not theirs, and GitHub is asked. A note that cannot be
+    written or read is no error either, only a request more.
+
+    :param current_version_str: The version this process is running.
+    :return: A tuple (found, age): what check_for_updates() returns, or None
+        if there was no answer, and how many seconds ago GitHub was asked.
+    """
+    github_repo = _get_github_repo_from_config()
+    if not github_repo:
+        # Switched off. Nobody is asked, so there is nothing to note.
+        return check_for_updates(current_version_str, unanswered=None), 0
+    about = {"version": current_version_str, "github_repo": github_repo, "frozen": is_frozen()}
+    now = time.time()
+    last = _last_check(about, now)
+    if last is not None:
+        return last
+    # Before the request too: the application may be closed while it is under
+    # way, and the launcher asks next.
+    _note_check(about, now, None)
+    found = check_for_updates(current_version_str, unanswered=None)
+    if found is not None:
+        _note_check(about, now, found)
+    return found, 0
+
+
+def _note_check(about, asked_at, found):
+    """Notes in LAST_CHECK_FILE that GitHub was asked, and what it said - None for no answer."""
+    _write_whole(LAST_CHECK_FILE, {**about, "asked_at": asked_at, "found": found})
+
+
+def _last_check(about, now):
+    """
+    What check_for_updates_if_due() returns for a request already made, or
+    None if it has to make one.
+
+    :param about: what the answer has to be about, as _note_check() was given it
+    :param now: time.time() now
+    """
+    try:
+        with open(LAST_CHECK_FILE, encoding='utf-8') as handle:
+            note = json.load(handle)
+        # Less than nothing after the clock was put back. It is asked again
+        # then, or a clock that was a year ahead would mean a year of silence.
+        age = now - note["asked_at"]
+        if not 0 <= age < UPDATE_RETRY_INTERVAL or any(note[key] != about[key] for key in about):
+            return None
+        found = note["found"]
+        if found is not None:
+            is_available, version, url = found
+            if is_available is True and isinstance(version, str) and isinstance(url, str):
+                found = (True, version, url)
+            elif is_available is False:
+                found = (False, None, None)
+            else:
+                return None
+        return found, age
+    except Exception:
+        # Missing, unreadable, or not what _note_check() writes.
+        return None
+
+
+def _write_whole(path, content):
+    """
+    Writes a small JSON file whole and then renames it into place, so that it
+    is either there or not. Never raises.
+
+    Tried again for a second while Windows refuses the renaming because a
+    reader, or the scanner looking at what was just written, has the file
+    open - as TimeTracker._replace_when_windows_lets_go() does. The answer
+    from GitHub goes over the note of the request a moment after it.
+
+    :return: True if it was written.
+    """
+    partial = path + ".tmp"
+    try:
+        with open(partial, 'w', encoding='utf-8') as handle:
+            json.dump(content, handle)
+        for tries_left in reversed(range(40)):
+            try:
+                os.replace(partial, path)
+                break
+            except PermissionError:
+                if not tries_left:
+                    raise
+                time.sleep(0.025)
+        return True
+    except (OSError, TypeError, ValueError):
+        _discard(partial)
+        return False
+
 
 def _get_github_repo_from_config():
     """
@@ -262,9 +378,9 @@ def check_for_updates(current_version_str, unanswered=(False, None, None)):
 
     :param current_version_str: The current version of the application (e.g., "1.4").
     :param unanswered: What to return when GitHub could not be asked, or what
-        it said could not be used. The launcher only wants to know whether to
-        download, and "no" does for that; known_update() passes None, so that
-        it can keep the answer it had and ask again soon.
+        it said could not be used. Whoever only wants to know whether to
+        download is served by "no"; check_for_updates_if_due() passes None,
+        so that known_update() can keep the answer it had and ask again soon.
     :return: A tuple (is_update_available, new_version, download_url),
         (False, None, None) if there is nothing new, or `unanswered`.
     """
@@ -684,7 +800,8 @@ def install_update():
         "data.json",          # User data should not be in the backup
         "media",              # Nor the pictures in the notes (issue #683), kept beside it
         UPDATE_ZIP_FILE,      # The new update file itself
-        DECLINED_UPDATE_FILE, # This installation's own note, not its code
+        DECLINED_UPDATE_FILE, # This installation's own notes, not its code
+        LAST_CHECK_FILE,
         backup_zip_file,      # The old backup file
         "__pycache__",        # Python cache files
         ".git",               # Git directory
@@ -830,9 +947,8 @@ def remember_declined_version(version):
     """
     Records that the user rolled back from this version.
 
-    Written whole and then renamed into place, so a note is either there or
-    not. Never raises: a rollback that worked must not be reported as one
-    that failed because of a note about it.
+    Never raises: a rollback that worked must not be reported as one that
+    failed because of a note about it.
 
     :param version: The version rolled back from, as the application gives
         it (TimeTracker.VERSION).
@@ -840,15 +956,7 @@ def remember_declined_version(version):
     """
     if not version:
         return False
-    partial = DECLINED_UPDATE_FILE + ".tmp"
-    try:
-        with open(partial, 'w', encoding='utf-8') as handle:
-            json.dump({"version": str(version)}, handle)
-        os.replace(partial, DECLINED_UPDATE_FILE)
-        return True
-    except (OSError, TypeError, ValueError):
-        _discard(partial)
-        return False
+    return _write_whole(DECLINED_UPDATE_FILE, {"version": str(version)})
 
 
 def declined_version():

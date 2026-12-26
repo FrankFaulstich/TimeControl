@@ -2,6 +2,7 @@ import unittest
 import unittest.mock
 import ast
 import hashlib
+import json
 import shutil
 import os
 import sys
@@ -16,6 +17,52 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import requests
 import update
+
+
+class _Clock:
+    """
+    The clocks update.py reads: the one the answer in memory goes by, and the
+    one the note in LAST_CHECK_FILE does.
+
+    They stand still until a test puts them forward, and at whole numbers. Ten
+    minutes added to the real one are not always ten minutes when it is taken
+    away again - (812.343 + 600) - 812.343 is a little less - and on Windows
+    it may not have moved on in between, up to Python 3.12.
+    """
+
+    sleep = staticmethod(time.sleep)
+
+    def __init__(self):
+        self.ahead = 0
+        self.at_boot = 0
+
+    def monotonic(self):
+        return 1000 + self.ahead - self.at_boot
+
+    def time(self):
+        return 1800000000 + self.ahead
+
+    def boot(self):
+        """The computer is started again, and monotonic() begins anew."""
+        self.at_boot = self.ahead
+
+
+def _an_installation_of_its_own(test):
+    """
+    For a test that asks for updates: an empty scratch directory to work in,
+    where LAST_CHECK_FILE is kept, nothing known about releases yet, and a
+    clock to put forward, which is returned.
+    """
+    home = tempfile.mkdtemp()
+    test.addCleanup(shutil.rmtree, home, True)
+    test.addCleanup(os.chdir, os.getcwd())
+    os.chdir(home)
+    clock = _Clock()
+    for name, value in (('_release_check', update._ReleaseCheck()), ('time', clock)):
+        patcher = unittest.mock.patch.object(update, name, value)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    return clock
 
 
 class TestUpdate(unittest.TestCase):
@@ -181,15 +228,13 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
     VERSION = "1.0"
 
     def setUp(self):
-        fresh = unittest.mock.patch.object(update, '_release_check', update._ReleaseCheck())
-        fresh.start()
-        self.addCleanup(fresh.stop)
+        self.clock = _an_installation_of_its_own(self)
         asking = unittest.mock.patch.object(
             update, 'check_for_updates',
             unittest.mock.MagicMock(return_value=(True, "99.0", "http://x/z")))
         self.asked = asking.start()
         self.addCleanup(asking.stop)
-        # Run before the two above are undone: a thread still under way would
+        # Run before all of the above is undone: a thread still under way would
         # otherwise ask the real GitHub, or leave its answer for the next test.
         self.addCleanup(self._wait_for_the_threads)
 
@@ -207,10 +252,10 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
         return update.known_update(version)
 
     def _an_hour_later(self):
-        update._release_check.asked_at -= update.UPDATE_CHECK_INTERVAL
+        self.clock.ahead += update.UPDATE_CHECK_INTERVAL
 
-    def _five_minutes_later(self):
-        update._release_check.asked_at -= update.UPDATE_RETRY_INTERVAL
+    def _ten_minutes_later(self):
+        self.clock.ahead += update.UPDATE_RETRY_INTERVAL
 
     def _held_up(self):
         """
@@ -255,7 +300,7 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
 
     def test_nor_does_anything_before_the_hour_is_up(self):
         self._answer()
-        update._release_check.asked_at -= update.UPDATE_CHECK_INTERVAL - 60
+        self.clock.ahead += update.UPDATE_CHECK_INTERVAL - 60
         self._answer()
         self.assertEqual(self.asked.call_count, 1)
 
@@ -355,13 +400,13 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
         self._an_hour_later()
         self.assertEqual(self._answer()['version'], "99.0")
 
-    def test_github_is_asked_again_five_minutes_later(self):
+    def test_github_is_asked_again_ten_minutes_later(self):
         self.asked.return_value = None
         self._answer()
         self.asked.return_value = (True, "99.0", "http://x/z")
-        update._release_check.asked_at -= update.UPDATE_RETRY_INTERVAL - 1
+        self.clock.ahead += update.UPDATE_RETRY_INTERVAL - 1
         self.assertIsNone(self._answer())
-        update._release_check.asked_at -= 1
+        self.clock.ahead += 1
         self.assertTrue(self._answer()['available'])
         self.assertEqual(self.asked.call_count, 2)
 
@@ -369,14 +414,15 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
         self.asked.return_value = None
         self._answer()
         self.asked.return_value = (True, "99.0", "http://x/z")
-        self._five_minutes_later()
+        self._ten_minutes_later()
         self._answer()
-        self._five_minutes_later()
+        self._ten_minutes_later()
         self._answer()
         self.assertEqual(self.asked.call_count, 2)
 
-    def test_five_minutes_is_how_soon(self):
-        self.assertEqual(update.UPDATE_RETRY_INTERVAL, 5 * 60)
+    def test_ten_minutes_is_how_soon(self):
+        """What issue #661 asks for."""
+        self.assertEqual(update.UPDATE_RETRY_INTERVAL, 10 * 60)
 
     def test_a_check_that_fails_leaves_the_way_open_for_the_next(self):
         """Something check_for_updates() does not catch is no answer either."""
@@ -384,7 +430,7 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
         with unittest.mock.patch('builtins.print'):
             self.assertIsNone(self._answer())
         self.asked.side_effect = None
-        self._five_minutes_later()
+        self._ten_minutes_later()
         self.assertTrue(self._answer()['available'])
 
     def test_and_the_answer_before_it_stands(self):
@@ -402,7 +448,7 @@ class TestTheInterfaceNeverWaitsForGitHub(unittest.TestCase):
         with unittest.mock.patch.object(update, 'threading', types.SimpleNamespace(Thread=thread)):
             self.assertIsNone(update.known_update(self.VERSION))
         self.assertFalse(update._release_check.asking)
-        self._five_minutes_later()
+        self._ten_minutes_later()
         self.assertTrue(self._answer()['available'])
 
     def test_what_it_hands_out_is_a_copy(self):
@@ -437,8 +483,8 @@ class TestWhenGitHubCannotBeReached(unittest.TestCase):
     VERSION = "1.0"
 
     def setUp(self):
+        self.clock = _an_installation_of_its_own(self)
         for patcher in (
-                unittest.mock.patch.object(update, '_release_check', update._ReleaseCheck()),
                 unittest.mock.patch.object(update, '_get_github_repo_from_config',
                                            return_value="someuser/somerepo"),
                 unittest.mock.patch('builtins.print')):
@@ -462,7 +508,7 @@ class TestWhenGitHubCannotBeReached(unittest.TestCase):
         return update.known_update(self.VERSION)
 
     def _later(self, seconds):
-        update._release_check.asked_at -= seconds
+        self.clock.ahead += seconds
 
     def test_a_dropped_connection_takes_nothing_away(self):
         self.assertEqual(self._answer()['version'], "99.0")
@@ -484,7 +530,7 @@ class TestWhenGitHubCannotBeReached(unittest.TestCase):
         self._later(update.UPDATE_CHECK_INTERVAL)
         self.assertEqual(self._answer()['version'], "99.0")
 
-    def test_offline_at_the_start_means_asking_again_five_minutes_later(self):
+    def test_offline_at_the_start_means_asking_again_ten_minutes_later(self):
         self.get.side_effect = requests.exceptions.ConnectionError("no route to host")
         self.assertIsNone(self._answer())
         self.get.side_effect = None
@@ -514,6 +560,245 @@ class TestWhenGitHubCannotBeReached(unittest.TestCase):
         self._answer()
         self.get.assert_not_called()
         self.assertEqual(update._release_check.ask_again_after, update.UPDATE_CHECK_INTERVAL)
+
+
+class TestGitHubIsNotAskedTwiceWithinTenMinutes(unittest.TestCase):
+    """
+    Issue #661: GitHub answered "403 rate limit exceeded", and the application
+    is to ask only if ten minutes have passed.
+
+    The interface kept to that while it ran, but a start knew nothing of the
+    request before it, and neither did the launcher, which asks on the way
+    out. So a request is noted beside the application, and both go by the
+    note. Only the network is replaced here.
+    """
+
+    VERSION = "1.0"
+    NEWER = (True, "99.0", "http://x/z")
+
+    def setUp(self):
+        self.clock = _an_installation_of_its_own(self)
+        silent = unittest.mock.patch('builtins.print')
+        silent.start()
+        self.addCleanup(silent.stop)
+        getting = unittest.mock.patch('update.requests.get')
+        self.get = getting.start()
+        self.addCleanup(getting.stop)
+        self.get.return_value = TestWhenGitHubCannotBeReached._release("v99.0")
+        self.addCleanup(TestTheInterfaceNeverWaitsForGitHub._wait_for_the_threads)
+
+    def _started_again(self):
+        """
+        A new process, and the computer started again before it: what is in
+        memory is gone, and only the time of day has gone on.
+        """
+        TestTheInterfaceNeverWaitsForGitHub._wait_for_the_threads()
+        self.clock.boot()
+        update._release_check = update._ReleaseCheck()     # undone by the patcher in setUp()
+
+    def _interface(self, version=None):
+        """What the interface knows once its thread is done."""
+        update.known_update(version or self.VERSION)
+        TestTheInterfaceNeverWaitsForGitHub._wait_for_the_threads()
+        return update.known_update(version or self.VERSION)
+
+    def _launcher(self, version=None):
+        """What the launcher goes by on the way out, a process of its own."""
+        return update.check_for_updates_if_due(version or self.VERSION)[0]
+
+    def test_starting_again_does_not_ask_again(self):
+        first = self._interface()
+        for _ in range(5):
+            self._started_again()
+            self.assertEqual(self._interface(), first)
+        self.assertEqual(first['version'], "99.0")
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_nor_does_the_launcher_on_the_way_out(self):
+        self._interface()
+        self.assertEqual(self._launcher(), self.NEWER)
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_nor_the_start_after_that(self):
+        self.assertEqual(self._launcher(), self.NEWER)
+        self.assertEqual(self._interface()['version'], "99.0")
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_nothing_new_is_remembered_as_well(self):
+        self.get.return_value = TestWhenGitHubCannotBeReached._release("v0.5")
+        self.assertEqual(self._interface(), {'available': False})
+        self._started_again()
+        self.assertEqual(self._interface(), {'available': False})
+        self.assertEqual(self._launcher(), (False, None, None))
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_and_so_is_a_refusal(self):
+        """The case from the issue: asking again would only be refused again."""
+        self.get.return_value = unittest.mock.MagicMock()
+        self.get.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            "403 rate limit exceeded")
+        self.assertIsNone(self._interface())
+        self._started_again()
+        self.assertIsNone(self._interface())
+        self.assertIsNone(self._launcher())
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_ten_minutes_after_the_last_time_it_is_asked_again(self):
+        self._interface()
+        self.clock.ahead += update.UPDATE_RETRY_INTERVAL - 1
+        self._started_again()
+        self._interface()
+        self.assertEqual(self.get.call_count, 1)
+        self.clock.ahead += 1
+        self._started_again()
+        self.get.return_value = TestWhenGitHubCannotBeReached._release("v99.1")
+        self.assertEqual(self._interface()['version'], "99.1")
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_an_answer_taken_over_is_as_old_as_it_is(self):
+        """Not good for another hour from the start that found it."""
+        self._interface()
+        self.clock.ahead += 8 * 60
+        self._started_again()
+        self._interface()
+        self.clock.ahead += update.UPDATE_CHECK_INTERVAL - 8 * 60 - 1
+        self._interface()
+        self.assertEqual(self.get.call_count, 1)
+        self.clock.ahead += 1
+        self._interface()
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_and_no_answer_is_too(self):
+        self.get.side_effect = requests.exceptions.ConnectionError("no route to host")
+        self._interface()
+        self.clock.ahead += 8 * 60
+        self._started_again()
+        self.assertIsNone(self._interface())
+        self.get.side_effect = None
+        self.clock.ahead += 2 * 60
+        self.assertEqual(self._interface()['version'], "99.0")
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_closed_while_github_is_being_asked(self):
+        """The thread ends with the process, and the launcher asks next."""
+        asked, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow(*unused_args, **unused_kwargs):
+            asked.set()
+            release.wait(5)
+            raise requests.exceptions.ConnectionError("no route to host")
+        self.get.side_effect = slow
+        update.known_update(self.VERSION)
+        self.assertTrue(asked.wait(5))
+        self.assertIsNone(self._launcher())
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_another_version_asks_for_itself(self):
+        """After an update or a rollback: what is new depends on what is running."""
+        self._interface()
+        self._started_again()
+        self.assertEqual(self._interface("99.0"), {'available': False})
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_so_does_another_repository(self):
+        self._interface()
+        with open('config.json', 'w', encoding='utf-8') as handle:
+            json.dump({'update': {'github_repo': 'someone/fork'}}, handle)
+        self._launcher()
+        self.assertEqual(self.get.call_count, 2)
+        self.assertIn('/someone/fork/', self.get.call_args.args[0])
+
+    def test_and_the_windows_build(self):
+        """It wants the .exe of the release, a checkout the zip."""
+        self._interface()
+        with unittest.mock.patch.object(update, 'is_frozen', return_value=True):
+            self._launcher()
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_a_check_switched_off_notes_nothing(self):
+        with open('config.json', 'w', encoding='utf-8') as handle:
+            json.dump({'update': {'github_repo': ''}}, handle)
+        self.assertEqual(self._interface(), {'available': False})
+        self.assertEqual(self._launcher(), (False, None, None))
+        self.get.assert_not_called()
+        self.assertEqual(os.listdir('.'), ['config.json'])
+
+    def test_a_clock_put_back_does_not_silence_it(self):
+        """Or a clock a year ahead once would mean no check for a year."""
+        self.clock.ahead = 365 * 24 * 60 * 60
+        self._interface()
+        self.clock.ahead = 0
+        self._started_again()
+        self._interface()
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_a_note_that_cannot_be_read_means_asking(self):
+        self._interface()
+        with open(update.LAST_CHECK_FILE, encoding='utf-8') as handle:
+            good = json.load(handle)
+        self.assertEqual(self._launcher(), self.NEWER)
+        self.assertEqual(self.get.call_count, 1)
+        for count, body in enumerate((
+                '', 'not json', '[]', '{}', '[' * 100000 + ']' * 100000,
+                json.dumps({**good, 'asked_at': None}),
+                json.dumps({**good, 'asked_at': str(good['asked_at'])}),
+                json.dumps({**good, 'asked_at': float('nan')}),
+                json.dumps({**good, 'found': 'yes'}),
+                json.dumps({**good, 'found': [True, "99.0"]}),
+                json.dumps({**good, 'found': [True, None, None]}),
+                json.dumps({**good, 'found': [True, "99.0", 5]})), start=2):
+            with self.subTest(body=body[:120]):
+                with open(update.LAST_CHECK_FILE, 'w', encoding='utf-8') as handle:
+                    handle.write(body)
+                self.assertEqual(self._launcher(), self.NEWER)
+                self.assertEqual(self.get.call_count, count)
+
+    def test_nor_is_one_that_cannot_be_written_an_error(self):
+        os.makedirs(update.LAST_CHECK_FILE + '.tmp')
+        self.assertEqual(self._interface()['version'], "99.0")
+        self.assertEqual(self._interface()['version'], "99.0")
+        self.assertEqual(self.get.call_count, 1)
+
+    def _windows_refuses(self, *times):
+        """os.replace() that is refused at these calls, counted from 1, or at every one."""
+        really, self.renamed = os.replace, 0
+
+        def replace(source, target):
+            self.renamed += 1
+            if not times or self.renamed in times:
+                raise PermissionError(13, 'Access is denied')
+            return really(source, target)
+        return unittest.mock.patch('update.os.replace', side_effect=replace)
+
+    def test_the_answer_is_noted_though_windows_refuses_for_a_moment(self):
+        """A scanner looks at the note of the request just as the answer is to replace it."""
+        with self._windows_refuses(2, 3):
+            self._interface()
+        self.assertEqual(self.renamed, 4)
+        self.assertEqual(self._launcher(), self.NEWER)
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_and_given_up_on_if_it_goes_on(self):
+        with self._windows_refuses(), unittest.mock.patch.object(self.clock, 'sleep') as slept:
+            self.assertEqual(self._interface()['version'], "99.0")
+        self.assertLessEqual(slept.call_count * 0.025, 2)       # two writes, a second each
+        self.assertEqual(os.listdir('.'), [])
+
+    def test_the_note_stays_out_of_the_backup_before_an_update(self):
+        self._interface()
+        with zipfile.ZipFile(update.UPDATE_ZIP_FILE, 'w') as archive:
+            archive.writestr('Owner-TimeControl-abc/tt/TimeTracker.py', '    VERSION = "99.0"\n')
+        update.install_update()
+        self.assertTrue(os.path.exists(update.LAST_CHECK_FILE))
+        with zipfile.ZipFile('prev-version.zip') as backup:
+            self.assertNotIn(update.LAST_CHECK_FILE,
+                             [os.path.basename(name) for name in backup.namelist()])
+
+    def test_and_is_never_committed(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(update.__file__)), '.gitignore'),
+                  encoding='utf-8') as handle:
+            self.assertIn(update.LAST_CHECK_FILE, handle.read().split())
 
 
 def _fake_github(exe_bytes=b"", checksum=None, checksum_status=200):

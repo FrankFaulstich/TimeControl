@@ -13,7 +13,7 @@ import threading
 from tt.TimeTracker import TimeTracker
 
 try:
-    from update import (check_for_updates, download_update, install_update,
+    from update import (check_for_updates_if_due, download_update, install_update,
                         clear_update_leftovers, install_exe_update,
                         pending_exe_update, relaunch_frozen, RESTART_EXIT_CODE,
                         UPDATE_ZIP_FILE, is_declined, waiting_update_version)
@@ -229,6 +229,9 @@ def fetch_update_for_next_start(current_version):
     from. Then it is only reported; the notice in the application still
     offers it.
 
+    GitHub is not asked again if it was only just now, by the interface or at
+    the last start: then the answer from that time does.
+
     A source checkout only, like the install. A frozen build never fetches
     anything the user did not click.
 
@@ -238,7 +241,10 @@ def fetch_update_for_next_start(current_version):
         return
     print("Checking for updates...")
     try:
-        is_update, new_version, url = check_for_updates(current_version)
+        found, _age = check_for_updates_if_due(current_version)
+        if found is None:       # no answer from GitHub
+            return
+        is_update, new_version, url = found
         if not (is_update and url):
             return
         if is_declined(new_version):

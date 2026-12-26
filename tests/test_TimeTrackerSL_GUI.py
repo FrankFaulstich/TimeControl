@@ -482,8 +482,8 @@ class TestARollbackSticks(unittest.TestCase):
         for name, value in (('_is_frozen', unittest.mock.MagicMock(return_value=False)),
                             ('install_update', unittest.mock.MagicMock()),
                             ('download_update', unittest.mock.MagicMock()),
-                            ('check_for_updates', unittest.mock.MagicMock(
-                                return_value=(True, '4.25', 'https://example.invalid/4.25.zip')))):
+                            ('check_for_updates_if_due', unittest.mock.MagicMock(
+                                return_value=((True, '4.25', 'https://example.invalid/4.25.zip'), 0)))):
             patcher = unittest.mock.patch.object(TimeTrackerSL_GUI, name, value)
             setattr(self, name.strip('_'), patcher.start())
             self.addCleanup(patcher.stop)
@@ -521,7 +521,8 @@ class TestARollbackSticks(unittest.TestCase):
 
     def test_a_later_release_still_comes_in_by_itself(self):
         self._roll_back_from('4.25')
-        self.check_for_updates.return_value = (True, '4.26', 'https://example.invalid/4.26.zip')
+        self.check_for_updates_if_due.return_value = (
+            (True, '4.26', 'https://example.invalid/4.26.zip'), 0)
         TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
         self.download_update.assert_called_once_with('https://example.invalid/4.26.zip')
         self._waiting('4.26')
@@ -550,7 +551,7 @@ class TestARollbackSticks(unittest.TestCase):
         self._waiting('4.25')
         self.assertFalse(TimeTrackerSL_GUI.install_waiting_update())
         TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
-        self.check_for_updates.assert_not_called()
+        self.check_for_updates_if_due.assert_not_called()
         self.install_update.assert_not_called()
 
     def test_nor_without_the_update_module(self):
@@ -558,21 +559,35 @@ class TestARollbackSticks(unittest.TestCase):
         with unittest.mock.patch.object(TimeTrackerSL_GUI, 'UPDATE_AVAILABLE', False):
             self.assertFalse(TimeTrackerSL_GUI.install_waiting_update())
             TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
-        self.check_for_updates.assert_not_called()
+        self.check_for_updates_if_due.assert_not_called()
 
     def test_no_release_means_no_download(self):
-        self.check_for_updates.return_value = (False, None, None)
+        self.check_for_updates_if_due.return_value = ((False, None, None), 0)
         TimeTrackerSL_GUI.fetch_update_for_next_start('4.25')
         self.download_update.assert_not_called()
 
+    def test_nor_does_no_answer(self):
+        self.check_for_updates_if_due.return_value = (None, 0)
+        with unittest.mock.patch('builtins.print') as said:
+            TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
+        self.download_update.assert_not_called()
+        said.assert_called_once_with('Checking for updates...')     # and not an error
+
+    def test_what_github_said_a_moment_ago_does(self):
+        """Issue #661: closed within ten minutes of the interface asking."""
+        self.check_for_updates_if_due.return_value = (
+            (True, '4.25', 'https://example.invalid/4.25.zip'), 540.0)
+        TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
+        self.download_update.assert_called_once_with('https://example.invalid/4.25.zip')
+
     def test_a_failing_check_does_not_stop_the_application_closing(self):
-        self.check_for_updates.side_effect = RuntimeError('offline')
+        self.check_for_updates_if_due.side_effect = RuntimeError('offline')
         TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
         self.download_update.assert_not_called()
 
     def test_the_check_is_against_the_version_running(self):
         TimeTrackerSL_GUI.fetch_update_for_next_start('4.24')
-        self.check_for_updates.assert_called_once_with('4.24')
+        self.check_for_updates_if_due.assert_called_once_with('4.24')
 
     def test_a_declined_zip_that_cannot_be_deleted_does_not_stop_the_start(self):
         self._roll_back_from('4.25')
@@ -612,7 +627,8 @@ class TestTheLauncherUsesBothChecks(unittest.TestCase):
 
     def test_and_nothing_goes_round_them(self):
         called = self._called(self._main_block())
-        for direct in ('install_update', 'download_update', 'check_for_updates'):
+        for direct in ('install_update', 'download_update', 'check_for_updates',
+                       'check_for_updates_if_due'):
             with self.subTest(call=direct):
                 self.assertNotIn(direct, called)
 
