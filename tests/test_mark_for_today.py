@@ -257,14 +257,14 @@ class TestTheStarInTaskPlanning(_Scratch, unittest.TestCase):
         self.assertFalse(self.app.exception, [e.value for e in self.app.exception])
 
     def _listed(self, prefix):
-        return sorted(b.key[len(prefix + 'Work_'):].rsplit('_', 1)[0]
+        return sorted(b.key[len(prefix + 'Work_'):].rsplit('_', 2)[0]
                       for b in self.app.button if b.key and b.key.startswith(prefix + 'Work_'))
 
     def _on_today(self):
         """Today's Tasks, which runs the sweep on every redraw."""
         self.app.session_state['menu'] = 'today_view'
         self._run()
-        return sorted(b.key[len('start_today_task_Work_'):].rsplit('_', 1)[0]
+        return sorted(b.key[len('start_today_task_Work_'):].rsplit('_', 2)[0]
                       for b in self.app.button if b.key and b.key.startswith('start_today_task_Work_'))
 
     def test_starred_among_the_overdue_it_is_due_today(self):
