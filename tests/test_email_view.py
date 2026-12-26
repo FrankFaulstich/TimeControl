@@ -151,6 +151,18 @@ class TestTheViewKeepsWhatItShows(unittest.TestCase):
         app.button(key='clear_email_due_date_%s' % task_id).click()
         self._run(app)
 
+    def test_its_labels_in_french(self):
+        """The note's was the text of another message (issue #678)."""
+        with open('config.json', 'w', encoding='utf-8') as handle:
+            json.dump({'language': 'fr', 'data_file': 'data.json', 'mcp_server_enabled': False,
+                       'email': {'enabled': False}}, handle)
+        # Imported afresh, see tests/test_task_forms.py.
+        sys.modules.pop('i18n', None)
+        app = self._open()
+        for task_id in self.ids:
+            self.assertEqual(app.date_input(key='email_task_due_date_%s' % task_id).label, "Date d'échéance")
+            self.assertEqual(app.text_area(key='email_task_note_%s' % task_id).label, 'Notes (Markdown)')
+
     def test_opening_the_view_changes_nothing(self):
         app = self._open()
         self._run(app)

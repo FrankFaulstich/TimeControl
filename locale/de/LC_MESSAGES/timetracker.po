@@ -410,7 +410,7 @@ msgstr "Fälligkeitsdatum"
 
 #: sl/SL_Menu.py:1372 sl/SL_Menu.py:2908
 msgid "Clear"
-msgstr "Löschen"
+msgstr "Leeren"
 
 #: sl/SL_Menu.py:1379 sl/SL_Menu.py:2776 sl/SL_Menu.py:2949
 msgid "Notes (Markdown)"
@@ -963,7 +963,7 @@ msgstr "Aufgabe „{sub_name}“ in „{main_name}“ wurde geschlossen."
 
 #: sl/SL_Menu.py:2084 sl/SL_Menu.py:2129 sl/SL_Menu.py:2175
 msgid "Error: Main project or task not found."
-msgstr "Fehler: Hauptprojekt oder Hauptaufgabe nicht gefunden."
+msgstr "Fehler: Hauptprojekt oder Aufgabe nicht gefunden."
 
 #: sl/SL_Menu.py:2108
 #, python-brace-format
@@ -1032,7 +1032,8 @@ msgstr "Letzte Aktivität"
 #, python-brace-format
 msgid "No tasks found inactive for more than {weeks} weeks."
 msgstr ""
-"Es wurden keine Aufgaben gefunden, die länger als{weeks}Wochen inaktiv waren."
+"Es wurden keine Aufgaben gefunden, die länger als {weeks} Wochen inaktiv "
+"waren."
 
 #: sl/SL_Menu.py:2282 sl/SL_Menu.py:2305
 msgid "No closed tasks found."
@@ -1044,8 +1045,8 @@ msgid ""
 "Are you sure you want to delete {count} closed tasks? This action cannot be "
 "undone."
 msgstr ""
-"Sind Sie sicher, dass Sie{count}geschlossene Aufgaben löschen möchten? Diese "
-"Aktion kann nicht rückgängig gemacht werden."
+"Sind Sie sicher, dass Sie {count} geschlossene Aufgaben löschen möchten? "
+"Diese Aktion kann nicht rückgängig gemacht werden."
 
 #: sl/SL_Menu.py:2312
 msgid "Show projects to delete"
@@ -1199,7 +1200,7 @@ msgstr "Wählen Sie das Projekt zum Herabstufen aus."
 
 #: sl/SL_Menu.py:2641
 msgid "No other projects available to demote into."
-msgstr "Es sind keine anderen Projekte zum Herabstufen verfügbar."
+msgstr "Es ist kein anderes Projekt als Zielprojekt verfügbar."
 
 #: sl/SL_Menu.py:2644
 #, python-brace-format
@@ -1410,7 +1411,7 @@ msgstr "Installiere {package}..."
 #: tt/TimeTracker.py:217
 #, python-brace-format
 msgid "Failed to install {package}. Continuing without it."
-msgstr "Installation von {package}fehlgeschlagen. Weiter ohne."
+msgstr "Installation von {package} fehlgeschlagen. Weiter ohne."
 
 #: tt/TimeTracker.py:220
 #, python-brace-format
@@ -1440,7 +1441,7 @@ msgid ""
 "Warning: Some dependencies could not be installed: {packages}"
 msgstr ""
 "\n"
-"Warnung: Einige Abhängigkeiten konnten nicht installiert werden:{packages}"
+"Warnung: Einige Abhängigkeiten konnten nicht installiert werden: {packages}"
 
 #: tt/TimeTracker.py:230
 #, python-brace-format
@@ -1502,12 +1503,12 @@ msgstr "Allgemein"
 #: tt/TimeTracker.py:1349
 #, python-brace-format
 msgid "Task '{task_name}' was promoted to a new main project."
-msgstr "Aufgabe „{task_name}“ wurde in ein neues Hauptprojekt hochgestuft."
+msgstr "Aufgabe „{task_name}“ wurde zu einem neuen Hauptprojekt hochgestuft."
 
 #: tt/TimeTracker.py:1376
 #, python-brace-format
 msgid "Main project to demote '{name}' not found."
-msgstr "Hauptprojekt zur Herabstufung von „{name}“ nicht gefunden."
+msgstr "Herabzustufendes Hauptprojekt „{name}“ nicht gefunden."
 
 #: tt/TimeTracker.py:1378
 #, python-brace-format
@@ -1565,7 +1566,7 @@ msgid ""
 "**Total Daily Time: {hours} hours**"
 msgstr ""
 "\n"
-"**Tägliche Gesamtzeit:{hours}Stunden**"
+"**Tägliche Gesamtzeit: {hours} Stunden**"
 
 #: tt/TimeTracker.py:1896 tt/TimeTracker.py:2209
 #, python-brace-format
@@ -2994,7 +2995,9 @@ msgid "Start date"
 msgstr "Startdatum"
 
 msgid "From this day until the due date the task is listed under Today's Tasks."
-msgstr "Von diesem Tag bis zum Fälligkeitsdatum steht die Aufgabe unter „Today's Tasks“."
+msgstr ""
+"Von diesem Tag bis zum Fälligkeitsdatum steht die Aufgabe unter „Heutige "
+"Aufgaben“."
 
 msgid "The start date cannot be after the due date."
 msgstr "Das Startdatum darf nicht nach dem Fälligkeitsdatum liegen."
@@ -3076,7 +3079,10 @@ msgid "Forget key"
 msgstr "Schlüssel vergessen"
 
 msgid "Forgetting the key on this device cannot be undone. Without the passphrase, everything this account has on the server becomes unreadable here."
-msgstr "Den Schlüssel auf diesem Gerät zu vergessen, lässt sich nicht rückgängig machen. Ohne die Passphrase wird alles unlesbar, was dieses Konto auf dem Server hat."
+msgstr ""
+"Den Schlüssel auf diesem Gerät zu vergessen, lässt sich nicht rückgängig "
+"machen. Ohne die Passphrase wird hier alles unlesbar, was dieses Konto auf "
+"dem Server hat."
 
 msgid "Yes, forget it"
 msgstr "Ja, vergessen"
