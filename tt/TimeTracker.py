@@ -1059,6 +1059,9 @@ class TimeTracker:
         """
         Helper method to find a main project by name.
         
+        The first of that name, if there are several. For a task in one of
+        them, see _get_project_of_task().
+
         :param main_project_name: The name of the main project.
         :return: The project dictionary or None if not found.
         """
@@ -1066,6 +1069,31 @@ class TimeTracker:
             if project["main_project_name"] == main_project_name:
                 return project
         return None
+
+    def _get_project_of_task(self, main_project_name, task_name=None, task_id=None):
+        """
+        Helper method to find the main project of that name that holds a task.
+
+        Several projects can have one name: the interface lets one be added,
+        and synchronisation brings a project of the other machine as one of
+        its own, whatever it is called - the hidden project for e-mails as
+        well, which each machine makes for itself. list_tasks() lists the
+        tasks of all of them under that name, so a task picked from there can
+        be in any, and one that was not in the first could not be started,
+        edited, finished or moved.
+
+        :param main_project_name: The name of the main project.
+        :param task_name: The name of the task (optional).
+        :param task_id: The unique ID of the task (optional, preferred).
+        :return: The project dictionary: the first of that name that holds
+                 the task, or the first of that name if none does. None if
+                 there is no project of that name.
+        """
+        for project in self.data["projects"]:
+            if (project["main_project_name"] == main_project_name
+                    and self._get_task_in(project, task_name, task_id)):
+                return project
+        return self._get_project(main_project_name)
 
     def _get_task(self, main_project_name, task_name=None, task_id=None):
         """
@@ -1079,15 +1107,22 @@ class TimeTracker:
         ahead of the task that actually carried the requested id, and callers
         pass both together as a matter of course.
 
-        :param main_project_name: The name of the main project.
+        :param main_project_name: The name of the main project. If several
+                                  have it, the task is looked for in each, see
+                                  _get_project_of_task().
         :param task_name: The name of the task (optional).
         :param task_id: The unique ID of the task (optional, preferred).
         :return: The task dictionary or None if not found.
         """
-        project = self._get_project(main_project_name)
+        project = self._get_project_of_task(main_project_name, task_name, task_id)
         if not project:
             return None
+        return self._get_task_in(project, task_name, task_id)
 
+    def _get_task_in(self, project, task_name=None, task_id=None):
+        """
+        _get_task() within one project, given as its dictionary.
+        """
         if task_id is not None:
             for task in project["tasks"]:
                 # Robust comparison handling integer and string IDs
@@ -1645,7 +1680,7 @@ class TimeTracker:
         :return: True if the task was deleted, otherwise False.
         :rtype: bool
         """
-        project = self._get_project(main_project_name)
+        project = self._get_project_of_task(main_project_name, task_name, task_id)
         if project:
             initial_count = len(project["tasks"])
             # Both filters below remove EVERY match, not just the first, so
@@ -1843,9 +1878,9 @@ class TimeTracker:
                                  Takes precedence over start_date.
         :return: True if successful.
         """
-        project = self._get_project(main_project_name)
+        project = self._get_project_of_task(main_project_name, old_task_name, task_id)
         if project:
-            task = self._get_task(main_project_name, old_task_name, task_id)
+            task = self._get_task_in(project, old_task_name, task_id)
             if task:
                 # Snapshot taken so the change can be reported as a difference
                 # rather than by listing the fields again here. That keeps the
@@ -2045,7 +2080,7 @@ class TimeTracker:
         """
         if not getattr(self._nesting, 'depth', 0):
             raise RuntimeError("_move_task_unsaved() must be called inside exclusive()")
-        source_project = self._get_project(old_main_project_name)
+        source_project = self._get_project_of_task(old_main_project_name, task_name, task_id)
         dest_project = self._get_project(new_main_project_name)
 
         if not source_project:
@@ -2091,7 +2126,7 @@ class TimeTracker:
             return False, _("A main project named '{name}' already exists.").format(name=task_name_to_promote)
 
         # Find the source project
-        source_project = self._get_project(main_project_name)
+        source_project = self._get_project_of_task(main_project_name, task_name_to_promote, task_id)
 
         if not source_project:
             return False, _("Source main project '{name}' not found.").format(name=main_project_name)
@@ -2329,10 +2364,10 @@ class TimeTracker:
         """
         # This used to carry its own copy of the project/task lookup - along
         # with its own copy of the bug where a name match could beat the id
-        # that was actually asked for. It now defers to _get_task, so the
+        # that was actually asked for. It now defers to _get_task_in, so the
         # lookup rules live in exactly one place.
-        main_project = self._get_project(main_project_name)
-        task = self._get_task(main_project_name, task_name, task_id) if main_project else None
+        main_project = self._get_project_of_task(main_project_name, task_name, task_id)
+        task = self._get_task_in(main_project, task_name, task_id) if main_project else None
 
         if task and main_project:
             # Only stop the previous session once we know a new one can
@@ -2803,7 +2838,7 @@ class TimeTracker:
         
         return self._format_and_copy_report("\n".join(report))
 
-    def generate_task_report(self, main_project_name, task_name):
+    def generate_task_report(self, main_project_name, task_name, task_id=None):
         """
         Generates a detailed report for a single task.
 
@@ -2811,6 +2846,8 @@ class TimeTracker:
         :type main_project_name: str
         :param task_name: The name of the task.
         :type task_name: str
+        :param task_id: Unique ID of the task (optional, preferred): another
+                        task can have the same name.
         :return: The formatted report as a Markdown string, or an error message.
         :rtype: str
         """
@@ -2818,7 +2855,7 @@ class TimeTracker:
         if not project:
             return _("Main project '{name}' not found.").format(name=main_project_name)
 
-        task = self._get_task(main_project_name, task_name)
+        task = self._get_task(main_project_name, task_name, task_id)
         if not task:
             return _("Task '{task_name}' not found in '{main_name}'.").format(task_name=task_name, main_name=main_project_name)
 

@@ -5655,7 +5655,8 @@ def view_report_detailed_task_select_task():
     )
     selected_task = tasks[selected_idx]['task_name']
     if st.button(_("Generate Report"), use_container_width=True):
-        report = st.session_state.tracker.generate_task_report(main_project, selected_task)
+        report = st.session_state.tracker.generate_task_report(
+            main_project, selected_task, task_id=tasks[selected_idx].get('id'))
         st.session_state.context['report'] = report
         navigate_to('view_report')
 
