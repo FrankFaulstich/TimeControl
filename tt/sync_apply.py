@@ -62,6 +62,17 @@ class Report:
         # know they ended.
         self.auto_closed = []
         self.highest_seq = 0
+        # Only join_server() sets these: how many objects of this document
+        # are not what they were, because the server's version was taken, and
+        # which time entries make up discarded_time.
+        self.replaced = 0
+        self.lost = set()
+        # Contested time entries that ended here and not in the log: their
+        # uids. To be reported like the ones above.
+        self.kept_ends = []
+        # When a session ended, as the operations have it: {uid: end}. Also of
+        # those that went with their task afterwards.
+        self.ends = {}
 
     def absorb(self, other):
         """
@@ -75,6 +86,8 @@ class Report:
         self.ignored += other.ignored
         self.discarded_time += other.discarded_time
         self.auto_closed.extend(other.auto_closed)
+        self.kept_ends.extend(other.kept_ends)
+        self.ends.update(other.ends)
         self.highest_seq = max(self.highest_seq, other.highest_seq)
         return self
 
@@ -202,7 +215,8 @@ def _add_tombstone(document, uid, kind, when):
     document["_deleted"].append({"uid": uid, "kind": kind, "at": when})
 
 
-def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None):
+def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None,
+              spare=False, contested=()):
     """
     Applies operations from the server to a document, in place.
 
@@ -235,6 +249,14 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
                   the second would build. With a uid repeated by hand the
                   index is approximate anyway, within one call as much as
                   across two.
+    :param spare: Leave a time entry where it is when the task it is to go to
+                  is gone, instead of dropping it, and running sessions as
+                  they are. For operations the document has been through
+                  already - see _catch_up(), which decides neither.
+    :param contested: uids of objects this machine offered as new although
+                      another had been quicker, as when two fill an empty
+                      account at the same time. The log knows them from the
+                      other's operation, so its values are taken here too.
     :return: A Report.
     """
     report = Report()
@@ -245,6 +267,7 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
     if index is None:
         index = _Index(document)
     dead = _tombstones(document)
+    contested = set(contested)
 
     for op in sorted(ops, key=lambda o: int(o.get("s", 0))):
         seq = int(op.get("s", 0))
@@ -261,6 +284,16 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
             continue
 
         handled = True
+
+        if uid in contested and kind in ("project.create", "task.create", "entry.add"):
+            contested.discard(uid)          # only the first counts
+            if _as_the_log_has_it(index, op):
+                report.kept_ends.append(uid)
+            if kind == "entry.add" and op.get("task") in dead and uid in index.entries:
+                # The task is gone because this machine made something else of
+                # it. Where it put the entry follows, in its own operations.
+                report.applied += 1
+                continue
 
         if kind == "project.create":
             if uid not in index.projects:
@@ -341,7 +374,9 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
         elif kind in ("entry.add", "entry.move"):
             target_uid = op.get("task")
             task = index.tasks.get(target_uid)
-            if task is None or target_uid in dead:
+            if spare and (task is None or target_uid in dead):
+                handled = False
+            elif task is None or target_uid in dead:
                 # The task this time belongs to is gone here - deleted on this
                 # machine, or never created because its project was. The entry
                 # goes with it, which is what deleting a task has always done
@@ -366,7 +401,7 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
                 else:
                     entry = {"uid": uid, "start_time": op.get("start")}
                     if op.get("end"):
-                        entry["end_time"] = op["end"]
+                        entry["end_time"] = report.ends[uid] = op["end"]
                     index.add_entry(entry, task)
             else:
                 if uid in index.entries:
@@ -376,6 +411,10 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
 
         elif kind == "entry.close":
             entry = index.entries.get(uid)
+            if uid in report.kept_ends:
+                report.kept_ends.remove(uid)    # the log has one after all
+            if op.get("end"):
+                report.ends[uid] = op["end"]
             if entry is None:
                 handled = False
             else:
@@ -401,6 +440,8 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
                 start, end = entry.get("start_time"), entry.get("end_time")
                 if start and end and end < start:
                     entry["end_time"] = start
+                if "end_time" in (op.get("f") or {}):
+                    report.ends[uid] = entry["end_time"]
 
         elif kind == "entry.delete":
             index.drop_entry(uid)
@@ -413,11 +454,39 @@ def apply_ops(document, ops, on_conflict=None, now=None, unpushed=(), index=None
         else:
             report.ignored += 1
 
-    _settle(document, report, on_conflict, placed, set(unpushed))
+    if not spare:
+        _settle(document, report, on_conflict, placed, set(unpushed))
     return report
 
 
-def reconcile(document, incoming, local=None, on_conflict=None, now=None):
+def _as_the_log_has_it(index, op):
+    """
+    Gives an object that is here already what the operation creating it says.
+
+    Except that a session which ended here and not there stays ended.
+
+    :return: Whether that was the case; the others have to be told.
+    """
+    uid = op.get("uid")
+    fields = op.get("f") or {}
+    if uid in index.projects:
+        index.projects[uid].update({
+            "main_project_name" if k == "name" else k: v
+            for k, v in fields.items() if k in PROJECT_FIELDS})
+    elif uid in index.tasks:
+        index.tasks[uid].update({k: v for k, v in fields.items() if k in TASK_FIELDS})
+        if op.get("project") in index.projects:
+            index.move_task(uid, index.projects[op["project"]])
+    elif uid in index.entries:
+        entry = index.entries[uid]
+        entry["start_time"] = op.get("start")
+        if op.get("end"):
+            entry["end_time"] = op["end"]
+        return bool(entry.get("end_time")) and not op.get("end")
+    return False
+
+
+def reconcile(document, incoming, local=None, on_conflict=None, now=None, contested=()):
     """
     One merge: what came from elsewhere, then this machine's own unsent work.
 
@@ -446,6 +515,7 @@ def reconcile(document, incoming, local=None, on_conflict=None, now=None):
                   were queued under. They are ordered by that alone: the
                   server appends a batch in the order it was sent, so 'lc'
                   order is already the order the server will give them.
+    :param contested: See apply_ops(). Only for what is incoming.
     :return: A Report covering both passes.
     """
     # Which running sessions this machine has started and not yet sent. The
@@ -459,7 +529,7 @@ def reconcile(document, incoming, local=None, on_conflict=None, now=None):
     # One index for both passes - see apply_ops().
     index = _Index(document)
     report = apply_ops(document, incoming, on_conflict=on_conflict, now=now,
-                       unpushed=unpushed, index=index)
+                       unpushed=unpushed, index=index, contested=contested)
     if not local:
         return report
 
@@ -527,22 +597,27 @@ def adopt_snapshot(document, snapshot, on_conflict=None, now=None):
     return report
 
 
-def seed_operations(document):
+def seed_operations(document, only_new=False):
     """
     Describes an existing document as the operations that would build it.
 
-    Used by whichever machine reaches an empty server first, and again by any
-    machine that has to re-introduce itself - after synchronisation was
-    switched off for a while, say. Everything in between is incremental; this
-    is the only time the whole document is sent, and it goes as operations
-    rather than as a file so the server never has to understand the format.
+    All of it is sent only by whichever machine reaches an empty server first.
+    One that finds something there sends what join_server() picks out of this,
+    and adopt_snapshot() takes a server's document apart with it. It goes as
+    operations rather than as a file so the server never has to understand
+    the format.
 
     Each object is described twice: created, then set. The create is what an
     unfamiliar machine needs, and it does nothing on one that already has the
-    object - which is precisely the case this has to work for. Without the
-    set, a machine re-introducing itself would announce objects the others
-    already know and silently fail to pass on everything that changed about
-    them while it was not talking.
+    object; the set is what a snapshot needs to bring such an object up to
+    date.
+
+    :param only_new: Leave the second out, for objects that are offered to the
+                     server because it does not know them. Should another
+                     machine be sending the same ones at this moment, its
+                     values stay (issue #720). A time entry carries its end
+                     from the start then: were the two sent apart, a machine
+                     that fetches in between would see a session in progress.
 
     The order matters and is the same order the app itself would have
     produced: a project before its tasks, a task before its time.
@@ -555,22 +630,29 @@ def seed_operations(document):
                   'status': project.get("status", "open"),
                   'last_started': project.get("last_started")}
         ops.append({'op': 'project.create', 'uid': project["uid"], 'f': fields})
-        ops.append({'op': 'project.set', 'uid': project["uid"], 'f': fields})
+        if not only_new:
+            ops.append({'op': 'project.set', 'uid': project["uid"], 'f': fields})
         for task in project.get("tasks", []):
             if not task.get("uid"):
                 continue
             fields = {k: task.get(k) for k in sorted(TASK_FIELDS) if k in task}
             ops.append({'op': 'task.create', 'uid': task["uid"],
                         'project': project["uid"], 'f': fields})
-            ops.append({'op': 'task.set', 'uid': task["uid"], 'f': fields})
-            # Where it sits now, in case it was moved while out of contact.
-            ops.append({'op': 'task.move', 'uid': task["uid"],
-                        'project': project["uid"]})
+            if not only_new:
+                ops.append({'op': 'task.set', 'uid': task["uid"], 'f': fields})
+                # Where it sits now, in case it was moved while out of contact.
+                ops.append({'op': 'task.move', 'uid': task["uid"],
+                            'project': project["uid"]})
             for entry in task.get("time_entries", []):
                 if not entry.get("uid") or not entry.get("start_time"):
                     continue
-                ops.append({'op': 'entry.add', 'uid': entry["uid"],
-                            'task': task["uid"], 'start': entry["start_time"]})
+                add = {'op': 'entry.add', 'uid': entry["uid"],
+                       'task': task["uid"], 'start': entry["start_time"]}
+                ops.append(add)
+                if only_new:
+                    if entry.get("end_time"):
+                        add['end'] = entry["end_time"]
+                    continue
                 times = {'start_time': entry["start_time"]}
                 if entry.get("end_time"):
                     times['end_time'] = entry["end_time"]
@@ -585,6 +667,401 @@ def seed_operations(document):
             ops.append({'op': kind + '.delete', 'uid': stone["uid"],
                         'ts': stone.get("at")})
     return ops
+
+
+# ---------------------------------------------------------------------------
+# Joining: a document that was built up without the server meets the log.
+# ---------------------------------------------------------------------------
+
+def server_document(snapshots, ops, now=None):
+    """
+    The document as the server's log describes it, from its beginning.
+
+    :param snapshots: The snapshot documents to start from, usually none or
+                      one, oldest first.
+    :param ops: Every operation after that, with its sequence number.
+    :return: (the document, uids of the time entries deleted on the way, the
+             Report). Time entries leave no tombstone, so their deletion can
+             only be learned from the operations.
+    """
+    document = {"projects": [], "next_id": 1, "_deleted": []}
+    report = Report()
+    for snapshot in snapshots:
+        report.absorb(adopt_snapshot(document, snapshot, now=now))
+    report.absorb(apply_ops(document, ops, now=now))
+    gone = {op.get("uid") for op in ops if op.get("op") == "entry.delete"}
+    return document, gone, report
+
+
+def join_server(document, server, gone=(), changed=None, pending=(), unseen=None,
+                ends=None, now=None):
+    """
+    Brings a document together with the server's, where they were not kept in
+    step: a first sign-in, an older copy of data.json, or synchronisation
+    switched on again (issue #720).
+
+    WHY THIS IS NOT THE ORDINARY MERGE
+    ----------------------------------
+    A document is a state, not a list of changes. A value in it that differs
+    from the server's may be an edit made here, or simply old, and nothing in
+    the document says which. Sending it, as this app used to, makes the server
+    place it last, and an old value then replaces a newer one on every
+    machine.
+
+    So what the server knows, the server decides. Offered to it is only what
+    cannot be old:
+
+    - projects, tasks and time entries it has never heard of,
+    - deletions, which are recorded as such,
+    - the end of a time entry it still has running,
+    - and the fields known to have been changed here: those listed in
+      `changed`, and those named by operations still queued.
+
+    WHAT BECOMES OF THE QUEUE
+    -------------------------
+    The operations returned take its place; none of it is sent as well. The
+    two would have to be sent in some order, and none is right: a deletion
+    queued before a task was moved out takes the task along, a move queued
+    before it was moved back wins over a comparison that saw no difference. So
+    the queue only says what was changed, the document says to what, and the
+    result is described once, in an order that loses nothing: sessions that
+    ended, what is new, what else changed or moved, and deletions last.
+
+    And it is applied here to exactly what the server holds, the way every
+    other machine will apply it. That is what makes them agree.
+
+    :param document: This machine's document. Modified.
+    :param server: The server's, from server_document(). Not modified.
+    :param gone: Time entries known to have been deleted.
+    :param changed: {uid: names of the fields changed here}, or None. 'project'
+                    and 'task' stand for having been moved, 'new' for the
+                    whole object.
+    :param pending: Operations still queued here.
+    :param unseen: Time entries added elsewhere that this document has never
+                   held. None if that is not known: then every one that goes
+                   with a deletion made here is reported.
+    :param ends: {uid: when it ended} from server_document()'s report. For
+                 sessions the server no longer has, because their task was
+                 deleted, but this document has elsewhere and still running.
+    :return: (operations to offer, a Report). The report's `replaced` counts
+             the objects that no longer are what they were in this document.
+    """
+    changed = {uid: set(names) for uid, names in (changed or {}).items()}
+    pending = sorted(pending, key=lambda op: int(op.get("lc", 0)))
+    before = _picture(document)
+    known = _Index(server)
+    _catch_up(document, known, pending, changed, now)
+    ours = _picture(document)
+    for op in pending:
+        changed.setdefault(op.get("uid"), set()).update(_names_of(op))
+
+    dead = _tombstones(server) | set(gone)
+    for uid, entry in _Index(document).entries.items():
+        if uid not in known.entries and "end_time" not in entry and (ends or {}).get(uid):
+            entry["end_time"] = max(ends[uid], entry.get("start_time") or "")
+    _end_older_session(document, known)
+    offers = _only_here(document, known, dead, changed)
+    # Time entries leave no tombstone, so only the queue knows of these.
+    offers += [{'op': 'entry.delete', 'uid': op["uid"]} for op in pending
+               if op.get("op") == "entry.delete" and op.get("uid") in known.entries]
+
+    _take_over(document, server, dead)
+    replay = [dict(op, lc=number) for number, op in enumerate(offers, 1)]
+    report = reconcile(document, [], replay, now=now)
+    report.highest_seq = 0
+
+    after = _picture(document)
+    report.replaced = sum(1 for uid, was in before.items() if after.get(uid) != was)
+    # Time that was there and is nowhere now, because the task it was on was
+    # deleted on one side while the other still worked with it. Not what went
+    # with a task the user deleted knowing of it.
+    deleted = {op.get("uid") for op in pending if op.get("op", "").endswith(".delete")}
+    lost = {uid for uid in known.entries
+            if uid not in after and uid not in deleted
+            and (unseen is None or uid in ours or uid in unseen)}
+    # Queued, but the document never had the task and the server no longer has.
+    lost |= {op.get("uid") for op in pending
+             if op.get("op") == "entry.add" and op.get("task") in dead - deleted
+             and op.get("uid") not in after and op.get("uid") not in deleted}
+    lost |= {uid for uid, names in changed.items()
+             if "new" in names and uid not in known.entries and uid not in after
+             and ours.get(uid, ("",))[0] == "entry"}
+    report.lost = lost
+    report.discarded_time = len(lost)
+    return offers, report
+
+
+def _names_of(op):
+    """What an operation changes, in the words of join_server()'s `changed`."""
+    kind = op.get("op") or ""
+    if kind in ("project.create", "task.create", "entry.add"):
+        return ("new",)
+    if kind == "task.move":
+        return ("project",)
+    if kind == "entry.move":
+        return ("task",)
+    if kind == "entry.close":
+        return ("end_time",)
+    return tuple(op.get("f") or ())
+
+
+def _borrow(document, index, known, buried, op):
+    """
+    Adds what a queued operation is about, if only the server has it.
+
+    :param index: Of the document.
+    :param known: Of the server's.
+    :param buried: What was deleted in the document.
+    """
+    def project(uid):
+        if uid in known.projects and uid not in index.projects and uid not in buried:
+            index.add_project(dict(known.projects[uid], tasks=[]))
+        return index.projects.get(uid)
+
+    def task(uid):
+        if uid in known.tasks and uid not in index.tasks and uid not in buried:
+            parent = project(known.task_parent[uid].get("uid"))
+            if parent is not None:
+                index.add_task(dict(known.tasks[uid], id=_next_local_id(document),
+                                    time_entries=[]), parent)
+        return index.tasks.get(uid)
+
+    def entry(uid):
+        if uid in known.entries and uid not in index.entries:
+            parent = task(known.entry_parent[uid].get("uid"))
+            if parent is not None:
+                index.add_entry(dict(known.entries[uid]), parent)
+
+    project(op.get("project"))
+    task(op.get("task"))
+    kind = op.get("op") or ""
+    if kind in ("project.set", "task.set", "task.move", "entry.set",
+                "entry.move", "entry.close"):
+        {"project": project, "task": task, "entry": entry}[kind.split(".")[0]](op.get("uid"))
+
+
+def _catch_up(document, known, pending, changed, now):
+    """
+    Makes sure the document shows what is queued.
+
+    It normally does: a change is written into the document first. But an older
+    data.json may have been put back since, and what was done after it is then
+    only in the queue. Where the document is known to be the newer of the two,
+    because something was changed again while nothing was queued, it stays.
+
+    That older file may not even have the task that was worked on. The server
+    does, so it is taken from there: an operation that finds nothing to apply
+    to would be gone, and with it the hours it stands for.
+    """
+    index, buried = _Index(document), _tombstones(document)
+    ops = []
+    for op in pending:
+        uid, kind = op.get("uid"), op.get("op")
+        names = changed.get(uid, ())
+        if "new" in names or (kind == "entry.add" and uid in index.entries):
+            continue
+        if kind in ("task.move", "entry.move", "entry.close"):
+            if _names_of(op)[0] in names:
+                continue
+        elif op.get("f") and not kind.endswith(".create"):
+            op = dict(op, f={k: v for k, v in op["f"].items() if k not in names})
+        _borrow(document, index, known, buried, op)
+        ops.append(dict(op, s=len(ops) + 1))
+    if ops:
+        apply_ops(document, ops, now=now, index=index, spare=True,
+                  unpushed={op["uid"] for op in ops if op["op"] == "entry.add"})
+
+
+def _picture(document):
+    """
+    {uid: what the user would notice a change of}. Without last_started,
+    which differs in every older copy and was never typed by anyone.
+    """
+    out = {}
+    for project in document.get("projects", []):
+        out[project.get("uid")] = ("project", project.get("main_project_name"),
+                                   project.get("status"))
+        for task in project.get("tasks", []):
+            out[task.get("uid")] = ("task", project.get("uid")) + tuple(
+                task.get(k) for k in sorted(TASK_FIELDS - {"last_started"}))
+            for entry in task.get("time_entries", []):
+                out[entry.get("uid")] = ("entry", task.get("uid"),
+                                         entry.get("start_time"), entry.get("end_time"))
+    out.pop(None, None)
+    return out
+
+
+def _end_older_session(document, known):
+    """
+    Ends a session left running here if one was started elsewhere after it.
+
+    Offered as it is, it would come last in the log and end the other one -
+    the one somebody is working in - at a moment before that began. There is
+    no sequence number for it yet, so the clock has to decide.
+    """
+    ours = _Index(document).entries
+    running = [e["start_time"] for uid, e in known.entries.items()
+               if e.get("start_time") and "end_time" not in e
+               and "end_time" not in ours.get(uid, {})]
+    # And one started here later, if it is only in the queue and the document
+    # is an older one.
+    running += [e["start_time"] for uid, e in ours.items()
+                if uid not in known.entries
+                and e.get("start_time") and "end_time" not in e]
+    if not running:
+        return
+    latest = max(running)
+    for uid, entry in ours.items():
+        if (uid not in known.entries and "end_time" not in entry
+                and entry.get("start_time") and entry["start_time"] < latest):
+            entry["end_time"] = latest
+
+
+def _only_here(document, known, dead, changed):
+    """
+    What join_server() offers, in the order it has to be sent: when sessions
+    ended, what is new, what else was changed or moved, what was deleted.
+
+    The ends first, because it may take several exchanges. A machine that got
+    to see a session started later, and not yet that the one before it had
+    ended, would end that itself, hours too late - and say so to all others.
+    """
+    here = _Index(document)
+    server_uids = set(known.projects) | set(known.tasks) | set(known.entries)
+
+    created, deleted, lost = [], [], set()
+    for op in seed_operations(document, only_new=True):
+        uid = op["uid"]
+        if op["op"].endswith(".delete"):
+            if uid not in dead:
+                deleted.append(op)
+            continue
+        if uid in dead:
+            lost.add(uid)
+            continue
+        if uid in server_uids:
+            continue
+        inside = op.get("project") or op.get("task")
+        if inside in dead or inside in lost:
+            # What holds it was deleted elsewhere, and a deletion takes
+            # along what is inside.
+            lost.add(uid)
+        if uid not in lost:
+            created.append(op)
+
+    def stays(uid):
+        return uid not in dead and uid not in lost
+
+    # Whatever a deletion made here would take along on the server although it
+    # lives on in this document, in another place: moved out first. Turning a
+    # task into a project does exactly that, and its hours would be lost.
+    going = {op["uid"] for op in deleted}
+    ended, changes = [], []
+    for uid in known.projects:
+        project = here.projects.get(uid)
+        if project is None:
+            continue
+        fields = {k: project.get("main_project_name" if k == "name" else k)
+                  for k in changed.get(uid, ()) if k in PROJECT_FIELDS}
+        if fields:
+            changes.append({'op': 'project.set', 'uid': uid, 'f': fields})
+    for uid, parent in known.task_parent.items():
+        task = here.tasks.get(uid)
+        if task is None:
+            continue
+        names = changed.get(uid, ())
+        fields = {k: task.get(k) for k in sorted(names) if k in TASK_FIELDS}
+        if fields:
+            changes.append({'op': 'task.set', 'uid': uid, 'f': fields})
+        target = here.task_parent[uid].get("uid")
+        if (target != parent.get("uid") and stays(target)
+                and ("project" in names or parent.get("uid") in going)):
+            changes.append({'op': 'task.move', 'uid': uid, 'project': target})
+    moved = {op["uid"] for op in changes if op["op"] == "task.move"}
+    for uid, parent in known.entry_parent.items():
+        entry = here.entries.get(uid)
+        if entry is None:
+            continue
+        holder = parent.get("uid")
+        taken = holder in going or (
+            holder not in moved
+            and known.task_parent[holder].get("uid") in going)
+        target = here.entry_parent[uid].get("uid")
+        if (target != holder and stays(target)
+                and ("task" in changed.get(uid, ()) or taken)):
+            changes.append({'op': 'entry.move', 'uid': uid, 'task': target})
+        theirs = known.entries[uid]
+        fields = {k: entry[k] for k in ("start_time",)
+                  if k in changed.get(uid, ()) and entry.get(k)}
+        if fields:
+            ended.append({'op': 'entry.set', 'uid': uid, 'f': fields})
+        end = entry.get("end_time")
+        if end and end != theirs.get("end_time") and (
+                not theirs.get("end_time") or "end_time" in changed.get(uid, ())):
+            ended.append({'op': 'entry.close', 'uid': uid, 'end': end})
+    return ended + created + changes + deleted
+
+
+def _take_over(document, server, dead):
+    """
+    Makes everything the server knows look here as it does there.
+
+    What it does not know stays as it is. The short task ids stay too: they
+    belong to this machine and never travel.
+    """
+    index = _Index(document)
+    alive = _Index(server)
+    # What was deleted here and not there is offered, and marked again when
+    # that is replayed. Until then the marks would make this machine ignore
+    # operations that all the others, who do not have them, carry out.
+    document["_deleted"] = [t for t in document.get("_deleted", [])
+                            if t.get("uid") in dead]
+
+    for uid, theirs in alive.projects.items():
+        ours = index.projects.get(uid)
+        if ours is None:
+            ours = {"uid": uid, "main_project_name": "", "tasks": []}
+            index.add_project(ours)
+        ours.update({k: v for k, v in theirs.items() if k not in ("uid", "tasks")})
+
+    for uid, theirs in alive.tasks.items():
+        project = index.projects[alive.task_parent[uid]["uid"]]
+        ours = index.tasks.get(uid)
+        if ours is None:
+            ours = {"uid": uid, "id": _next_local_id(document), "time_entries": []}
+            index.add_task(ours, project)
+        else:
+            index.move_task(uid, project)
+        ours.update({k: v for k, v in theirs.items()
+                     if k not in ("uid", "id", "time_entries")})
+
+    for uid, theirs in alive.entries.items():
+        task = index.tasks[alive.entry_parent[uid]["uid"]]
+        ours = index.entries.get(uid)
+        if ours is None:
+            index.add_entry(dict(theirs), task)
+            continue
+        index.move_entry(uid, task)
+        for key in ENTRY_FIELDS:
+            if key in theirs:
+                ours[key] = theirs[key]
+            else:
+                ours.pop(key, None)
+
+    # Last, now that whatever lives on has been moved out of them.
+    stones = {t.get("uid"): t for t in server.get("_deleted", [])}
+    for uid in dead:
+        when = (stones.get(uid) or {}).get("at") or ""
+        if uid in index.projects:
+            for task_uid in index.drop_project(uid):
+                _add_tombstone(document, task_uid, "task", when)
+        elif uid in index.tasks:
+            index.drop_task(uid)
+        elif uid in index.entries:
+            index.drop_entry(uid)
+    noted = _tombstones(document)
+    document.setdefault("_deleted", []).extend(
+        dict(t) for uid, t in stones.items() if uid and uid not in noted)
 
 
 def _running_session_order(entry, placed, unpushed):

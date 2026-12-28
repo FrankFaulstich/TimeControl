@@ -3386,6 +3386,9 @@ msgstr "{count} Änderungen seit {since} wurden nur auf diesem Rechner gespeiche
 msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
 msgstr "{count} Änderungen zwischen {since} und {last} wurden nicht synchronisiert, weil die Warteschlange der zu sendenden Änderungen voll war. Sie wurden nur auf diesem Rechner gespeichert."
 
+msgid "{count} entries on this device differed from the sync server. The server's version was kept. The data as it was before is in {path}"
+msgstr "{count} Einträge auf diesem Gerät wichen vom Sync-Server ab. Übernommen wurde die Fassung des Servers. Die Daten im Zustand davor liegen in {path}"
+
 msgid "OK"
 msgstr "OK"
 

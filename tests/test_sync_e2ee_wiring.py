@@ -120,6 +120,9 @@ class WiringTestCase(unittest.TestCase):
         self.addCleanup(setattr, sync_engine, '_reread_settings',
                         sync_engine._reread_settings)
         sync_engine._reread_settings = lambda: None
+        # A machine that has joined the account; see tests/test_sync_join.py
+        # for one that has not.
+        sync_engine.write_state({'seeded': True, 'joined': True})
         self.outbox = Outbox()
 
     # -- helpers -----------------------------------------------------------

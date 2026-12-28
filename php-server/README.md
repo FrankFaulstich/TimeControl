@@ -285,13 +285,10 @@ computer need a login each, not merely an installation each &ndash; a second
 installation under the same login uses the first one's sign-in as soon as
 synchronisation is switched on in it.
 
-Signing an installation in to a different account sends its whole document
-there, without asking. What comes back is not that account's document: only
-what was logged there past the point the installation had reached in its old
-account &ndash; nothing at all if the other account holds less &ndash; unless
-that account already has a snapshot, which then arrives whole. That is wrong for
-somebody else's account, and no dependable way to bring one person's two
-together either. End-to-end encryption only delays it: the key on the machine
+Signing an installation in to a different account puts the two documents
+together, without asking: the installation fetches everything that account
+holds, and sends it everything it does not know. That is wrong for somebody
+else's account. End-to-end encryption only delays it: the key on the machine
 belongs to the first account, so synchronisation stops at the mismatch, but the
 settings then ask for the passphrase again, and once it is entered the exchange
 goes ahead, sealed.
@@ -390,13 +387,18 @@ a sentence here:
   by spending the reserve that was meant to let known devices through a flood.
   Machines that are signed in go on synchronising, but a token is never
   extended, so each of them drops out when its own runs out.
-- Deleting an account is no clean start for the machines that used it, and
-  neither is signing a machine in to a different account. Such a machine
-  fetches from the new log only what lies past the point it had reached in the
-  old one, whether or not it notices that the log is a new one, and reports
-  that it synchronised. After a lost laptop or a forgotten password, every
-  machine but the first to reach the re-created account can quietly lack what
-  the others put there.
+- A machine notices that an account was deleted and created again on the same
+  server by the log being shorter than the point it had reached. If the new
+  log is already as long, it does not notice: it fetches only what lies past
+  that point, reports that it synchronised, and quietly lacks what the new log
+  begins with. The server gives a log no name of its own that a machine could
+  compare.
+- Putting the store back from a backup looks the same to the machines as a new
+  account: the log is shorter than they had read. They join it, and where both
+  have something the server's version is taken, so what was changed since the
+  backup goes back to what it was then. What was added since, the hours
+  tracked in particular, is sent again. Each machine keeps a copy of its
+  document in `before-sync` and says how many entries it was.
 - No account can be switched off. The code checks a `disabled` flag, but in two
   different files for signing in and for using a token, and nothing sets either.
 - There is no limit on the guesses at one account, on the total storage, or on

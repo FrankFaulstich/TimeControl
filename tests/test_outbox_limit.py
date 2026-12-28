@@ -271,7 +271,9 @@ class TestTheChangeIsSent(unittest.TestCase):
         self.tracker = TimeTracker(os.path.join(self.tmp, 'data.json'), op_outbox=self.outbox)
 
     def test_a_change_made_while_the_document_drains_reaches_the_server(self):
-        offered = sync_engine.offer_document(self.tracker)
+        sync_engine.offer_document(self.tracker)
+        sync_engine.run_cycle(self.outbox)
+        offered = sync_engine.apply_pending(self.tracker)['offered']
         self.assertGreater(offered, LIMIT)
         self.tracker.add_main_project('Made while it drained')
         self.assertIsNone(self.outbox.refused())

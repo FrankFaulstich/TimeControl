@@ -270,6 +270,11 @@ def _canonical(base_url):
                        parts.path, parts.query, parts.fragment))
 
 
+def same_server(one, other):
+    """Whether two addresses name the same server, however they are spelled."""
+    return _canonical(one) == _canonical(other)
+
+
 def active_base_url():
     """
     The address requests actually go to, or None when not signed in.

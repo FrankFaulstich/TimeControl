@@ -19,6 +19,7 @@ class LogTestCase(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self._real_dir = sync_client.config_dir
         sync_client.config_dir = lambda: self.tmp
+        sync_engine.write_state({'seeded': True, 'joined': True})
         self._was = sync_log.is_enabled()
 
     def tearDown(self):
@@ -209,17 +210,23 @@ class TestItGivesNothingAwayThatWasTypedIn(LogTestCase):
 
         log = []
         real_push, real_creds = sync_client.push, sync_client.load_credentials
+        real_pull = sync_client.pull
+        sync_client.pull = lambda since: {'ok': True, 'head': 0, 'ops': [], 'more': False}
         sync_client.push = lambda b, o: {'ok': True, 'head': len(o), 'assigned': [],
                                          'dups': [], 'ops': [], 'more': False}
         sync_client.load_credentials = lambda: {
             'token': 's3cret-passphrase', 'username': 'frank@example.com',
             'base_url': 'https://private.example.com/tc/index.php'}
         try:
+            sync_engine.write_state({'seeded': False})
             sync_engine.offer_document(tracker)
+            sync_engine.run_cycle(outbox)
+            self.assertGreater(sync_engine.apply_pending(tracker)['offered'], 0)
             sync_engine.run_cycle(outbox)
             sync_engine.apply_pending(tracker)
         finally:
             sync_client.push, sync_client.load_credentials = real_push, real_creds
+            sync_client.pull = real_pull
 
         written = '\n'.join(sync_log.tail())
         self.assertTrue(written, "nothing was logged, so this proves nothing")

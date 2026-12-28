@@ -215,6 +215,29 @@ class TestOutbox(unittest.TestCase):
         finally:
             mod.MAX_PENDING = original
 
+    def test_a_batch_can_take_the_place_of_what_was_queued(self):
+        """What a machine offers when it joins an account (issue #720)."""
+        for n in range(3):
+            self.box.append('task.set', uid='u%d' % n, f={'note': 'old'})
+        numbers = self.box.extend([{'op': 'task.create', 'uid': 'new'}],
+                                  allow_overflow=True, replacing=[1, 3])
+        self.assertEqual(numbers, [4])
+        self.assertEqual([(op['lc'], op['uid']) for op in self.box.pending()],
+                         [(2, 'u1'), (4, 'new')])
+        self.assertEqual(self.box.offered_lcs(), [4])
+
+    def test_and_when_that_fails_the_queue_is_as_it_was(self):
+        self.box.append('task.set', uid='u', f={'note': 'old'})
+        with unittest.mock.patch('tt.sync_outbox.os.replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.box.extend([{'op': 'task.create', 'uid': 'new'}], replacing=[1])
+        self.assertEqual([op['uid'] for op in self.box.pending()], ['u'])
+
+    def test_an_empty_batch_can_still_clear_what_it_replaces(self):
+        self.box.append('task.set', uid='u', f={'note': 'old'})
+        self.assertEqual(self.box.extend([], replacing=[1]), [])
+        self.assertEqual(self.box.pending(), [])
+
     def test_an_empty_batch_does_nothing_at_all(self):
         self.assertEqual(self.box.extend([]), [])
         self.assertEqual(self.box.pending(), [])

@@ -486,11 +486,85 @@ class TimeTracker:
         :param op: One of the operation names the server accepts.
         """
         if self.op_outbox is None:
+            self._note_while_off(op, fields)
             return
         try:
             self.op_outbox.append(op, **fields)
         except Exception:
-            pass
+            # Named in the document, so that it is not taken for an old value
+            # the next time the document is compared with the server's.
+            if '_sync_seq' in self.data and fields.get('uid') and not op.endswith('.delete'):
+                notes = self.data.setdefault('_not_sent', {})
+                notes[fields['uid']] = sorted(
+                    self._change_names(op, fields).union(notes.get(fields['uid']) or ()))
+        else:
+            self.forget_not_sent(op, fields)
+
+    def forget_not_sent(self, op, fields):
+        """
+        Something newer than what could not be queued: the same change made
+        again, or one that arrived from elsewhere.
+        """
+        notes = self.data.get('_not_sent')
+        if not notes or fields.get('uid') not in notes:
+            return
+        left = set(notes.pop(fields['uid'])) - self._change_names(op, fields)
+        if left and not op.endswith('.delete'):
+            notes[fields['uid']] = sorted(left)
+        if not notes:
+            del self.data['_not_sent']
+
+    def _find_entry(self, uid):
+        """The time entry with this uid, or None."""
+        for project in self.data.get('projects', []):
+            for task in project.get('tasks', []):
+                for entry in task.get('time_entries', []):
+                    if entry.get('uid') == uid:
+                        return entry
+        return None
+
+    # What _note_while_off() calls a change that is not to a field.
+    _CHANGE_NAMES = {'project.create': 'new', 'task.create': 'new', 'entry.add': 'new',
+                     'task.move': 'project', 'entry.move': 'task',
+                     'entry.close': 'end_time'}
+
+    def _change_names(self, op, fields):
+        """What an operation changes, in the words of sync_apply.join_server()."""
+        if op in self._CHANGE_NAMES:
+            return {self._CHANGE_NAMES[op]}
+        return set(fields.get('f') or ())
+
+    def _note_while_off(self, op, fields):
+        """
+        Notes in the document which fields change while synchronisation is off.
+
+        Only for a document that has been synchronised before, which its
+        '_sync_seq' tells. Once it is switched on again, the document alone
+        cannot say which of its values were changed here and which are merely
+        old by then, and sending all of them put old values over newer ones on
+        every machine (issue #720). So the names are kept - not the values,
+        which the document has - and what was changed is sent, nothing else.
+
+        In the document rather than beside it: it is saved with the change it
+        is about, whichever program makes that, and goes where the file goes.
+        A deletion needs no name, '_deleted' has it, only the note that
+        something was done.
+        """
+        uid = fields.get('uid')
+        if not uid or not ('_sync_seq' in self.data or '_while_off' in self.data):
+            return
+        noted = self.data.get('_while_off')
+        if not isinstance(noted, dict) or not isinstance(noted.get('changed'), dict):
+            # Not known to reach back to the moment of switching off - see
+            # sync_engine.note_switched_off().
+            noted = self.data['_while_off'] = {'complete': False, 'changed': {},
+                                               'at': self.data.get('_sync_seq')}
+        if op.endswith('.delete'):
+            noted['changed'].pop(uid, None)
+            return
+        names = self._change_names(op, fields).union(noted['changed'].get(uid) or ())
+        # What is new is sent in full, whatever else happens to it.
+        noted['changed'][uid] = ['new'] if 'new' in names else sorted(names)
 
     def initialize_dependencies(self):
         """

@@ -799,6 +799,7 @@ def install_update():
     exclude_from_backup = [
         "data.json",          # User data should not be in the backup
         "media",              # Nor the pictures in the notes (issue #683), kept beside it
+        "before-sync",        # Nor the copies made of it before joining a sync account (issue #720)
         UPDATE_ZIP_FILE,      # The new update file itself
         DECLINED_UPDATE_FILE, # This installation's own notes, not its code
         LAST_CHECK_FILE,
