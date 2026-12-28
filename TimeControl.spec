@@ -15,7 +15,7 @@
 # TimeTrackerSL_GUI.py's _run_streamlit_subprocess() and the top of its
 # __main__ block) - nothing extra is needed here for that part.
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 datas = [
     ('sl/SL_Menu.py', 'sl'),
@@ -72,6 +72,11 @@ for _pkg in ('streamlit', 'pywebview'):
     datas += _datas
     binaries += _binaries
     hiddenimports += _hiddenimports
+
+# The list of certificate authorities the e-mail import checks the mail
+# server against. PyInstaller's own hook collects it as well; named here so
+# that it does not depend on that.
+datas += collect_data_files('certifi')
 
 a = Analysis(
     ['TimeTrackerSL_GUI.py'],
