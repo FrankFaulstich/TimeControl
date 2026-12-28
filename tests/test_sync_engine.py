@@ -160,9 +160,26 @@ class EngineTestCase(unittest.TestCase):
         sync_client.get_snapshot = self.server.get_snapshot
         sync_client.put_snapshot = self.server.put_snapshot
 
+        # Not the config.json of the folder the tests happen to run in.
+        self._real_config_seen = sync_engine._config_seen
+        self._real_reread = sync_engine._reread_settings
+        sync_engine._reread_settings = lambda: None
+
         self.outbox = Outbox()
 
+    def without_the_look(self):
+        """
+        Settings that say encryption was switched off on purpose. A machine
+        with those sends straight away; one that was never encrypted looks
+        through the log first (issue #717, tests/test_sync_e2ee_wiring.py),
+        which would use up the answers a test has laid out for the exchange.
+        """
+        sync_engine._config_seen = {'sync': {'e2ee': {
+            'enabled': False, 'salt': 'ab' * 16}}}
+
     def tearDown(self):
+        sync_engine._config_seen = self._real_config_seen
+        sync_engine._reread_settings = self._real_reread
         sync_engine.stop()
         sync_client.config_dir = self._real_config_dir
         sync_client.head = self._real_head
@@ -326,11 +343,14 @@ class TestTheCheapPoll(EngineTestCase):
                          before)
 
     def test_work_waiting_to_be_sent_is_never_polled_past(self):
-        """The poll is for cycles with nothing to say. This one has."""
+        """
+        The poll is for cycles with nothing to say. This one has. What it
+        asks first is something else: whether the account is encrypted.
+        """
         self.queue('project.create', uid=P1, f={'name': 'Mine'})
         sync_engine.run_cycle(self.outbox)
 
-        self.assertEqual(self.actions(), ['push'])
+        self.assertEqual(self.actions(), ['pull', 'push'])
         self.assertEqual(len(self.server.log), 1)
         self.assertEqual(self.outbox.pending(), [])
 
@@ -383,6 +403,7 @@ class TestTheCheapPoll(EngineTestCase):
         the quiet cycle skipped this, a quiet installation would never
         publish a snapshot at all.
         """
+        self.without_the_look()
         self.server.add_foreign('project.create', uid=P1, f={'name': 'R'})
         sync_engine.run_cycle(self.outbox)
         sync_engine.write_state({'base_seq': 1})
@@ -477,6 +498,7 @@ class TestPartialAnswers(EngineTestCase):
 
     def test_an_answer_that_never_ends_does_not_spin_for_ever(self):
         """A server that always claims more must not trap the worker."""
+        self.without_the_look()
         self.server.page = 1
         for i in range(5):
             self.server.add_foreign('task.set', uid=T1, f={'priority': i})
@@ -625,6 +647,7 @@ class TestFailures(EngineTestCase):
         self.assertEqual(state['next_attempt'], 0)
 
     def test_a_failure_partway_through_keeps_what_did_arrive(self):
+        self.without_the_look()
         self.server.page = 2
         for i in range(6):
             self.server.add_foreign('task.set', uid=T1, f={'priority': i})
@@ -1055,6 +1078,7 @@ class TestTheQueueAndTheLogDisagreeing(EngineTestCase):
         on our value and the other on theirs, for good, with nothing to say
         the two had parted company.
         """
+        self.without_the_look()
         self.tracker.add_main_project('P')
         self.tracker.add_task('P', 'T')
         task_uid = self.tracker._get_task('P', 'T')['uid']
@@ -1098,6 +1122,7 @@ class TestTheQueueAndTheLogDisagreeing(EngineTestCase):
                          "this machine and the other now disagree for good")
 
     def test_an_operation_the_log_has_placed_leaves_the_queue(self):
+        self.without_the_look()
         self.tracker.add_main_project('P')
         sync_engine.run_cycle(self.outbox)
         sync_engine.apply_pending(self.tracker)

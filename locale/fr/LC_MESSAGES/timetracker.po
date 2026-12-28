@@ -3118,8 +3118,8 @@ msgstr "Empreinte de la clé : {fingerprint}"
 msgid "Sign in above first. Encryption is tied to the account, so it cannot be set up before this device knows which one it is."
 msgstr "Connectez-vous d'abord ci-dessus. Le chiffrement est lié au compte et ne peut pas être configuré avant que cet appareil sache duquel il s'agit."
 
-msgid "Encryption is switched on for this account, but the settings carry no salt to derive the key from. Copy config.json from the device that has it, or switch encryption off and on again to start over - which makes the data already on the server unreadable."
-msgstr "Le chiffrement est activé pour ce compte, mais les réglages ne contiennent aucun sel permettant de dériver la clé. Copiez le fichier config.json depuis l'appareil qui le possède, ou désactivez puis réactivez le chiffrement pour repartir de zéro – ce qui rendra illisibles les données déjà sur le serveur."
+msgid "Encryption is switched on for this account, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+msgstr "Le chiffrement est activé pour ce compte, mais les réglages ne contiennent aucun sel permettant de dériver la clé. Copiez le fichier config.json depuis l'appareil qui le possède."
 
 msgid "On for this account, but this device does not have the key yet. Nothing is being synchronised until you enter the passphrase."
 msgstr "Activé pour ce compte, mais cet appareil n'a pas encore la clé. Rien n'est synchronisé tant que vous n'avez pas saisi la phrase secrète."
@@ -3191,11 +3191,11 @@ msgstr "Le chiffrement de bout en bout est activé pour ce compte, mais cet appa
 msgid "The stored key does not belong to these settings - the salt or the account has changed since it was made. Enter the passphrase again in the settings."
 msgstr "La clé enregistrée ne correspond pas à ces réglages : le sel ou le compte a changé depuis sa création. Saisissez à nouveau la phrase secrète dans les réglages."
 
-msgid "End-to-end encryption is switched on, but the settings carry no salt to derive the key from. Switch it off and on again, or copy the settings from the device that has it."
-msgstr "Le chiffrement de bout en bout est activé, mais les réglages ne contiennent aucun sel permettant de dériver la clé. Désactivez-le puis réactivez-le, ou copiez les réglages depuis l'appareil qui le possède."
+msgid "End-to-end encryption is switched on, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+msgstr "Le chiffrement de bout en bout est activé, mais les réglages ne contiennent aucun sel permettant de dériver la clé. Copiez le fichier config.json depuis l'appareil qui le possède."
 
-msgid "The server holds encrypted data, but end-to-end encryption is switched off on this device. Nothing has been changed here. Switch it on and enter the passphrase."
-msgstr "Le serveur contient des données chiffrées, mais le chiffrement de bout en bout est désactivé sur cet appareil. Rien n'a été modifié ici. Activez-le et saisissez la phrase secrète."
+msgid "The server holds encrypted data, but end-to-end encryption is switched off on this device. Nothing has been changed here. The settings say how to continue, under End-to-end encryption."
+msgstr "Le serveur contient des données chiffrées, mais le chiffrement de bout en bout est désactivé sur cet appareil. Rien n'a été modifié ici. Les réglages indiquent comment continuer, sous Chiffrement de bout en bout."
 
 msgid "Encrypted data arrived that this device could not read. Nothing has been changed here. Check that the passphrase is the same one the other device uses."
 msgstr "Des données chiffrées sont arrivées, que cet appareil n'a pas pu lire. Rien n'a été modifié ici. Vérifiez que la phrase secrète est la même que sur l'autre appareil."
@@ -3486,3 +3486,6 @@ msgstr "Le fichier de données est occupé : il est en cours d’enregistrement 
 
 msgid "The synchronisation files on this computer were busy. It will be tried again in a few seconds."
 msgstr "Les fichiers de synchronisation de cet ordinateur étaient occupés. Une nouvelle tentative aura lieu dans quelques secondes."
+
+msgid "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."
+msgstr "Ce compte est déjà chiffré, mais cet appareil n'a pas ses réglages. Rien n'est envoyé ; les modifications faites ici sont conservées jusqu'à ce qu'il puisse participer. Copiez le fichier config.json depuis un appareil où le chiffrement est activé – il contient le sel – et redémarrez l'application. Saisissez ensuite ici la même phrase secrète."
