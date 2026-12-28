@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 import imaplib
 import re
+import ssl
 import uuid
 import email
 from i18n import _
@@ -33,6 +34,10 @@ try:
     import markdown
 except ImportError:
     markdown = None
+try:
+    import certifi
+except ImportError:
+    certifi = None
 try:
     # For version comparison in the update mechanism
     from packaging.version import parse as parse_version
@@ -2416,6 +2421,39 @@ class TimeTracker:
             
         return False
 
+    @staticmethod
+    def _mail_tls_context():
+        """
+        The checks a mail server has to pass before it gets the password.
+
+        Without a context of our own, imaplib checks neither the certificate
+        nor the name in it: the connection is encrypted, but anybody who can
+        redirect it can be at the other end (issue #718).
+
+        certifi's list comes on top of the system's. The Python from
+        python.org finds no certificates on macOS by itself, and the system's
+        list is where a company's own certificate authority is.
+
+        Not ssl.create_default_context(): from Python 3.13 on it also refuses
+        certificates for missing formalities, which those of a company or of
+        a mail server at home often have. Who signed it, the name in it and
+        its dates are checked here all the same, and alike in every version.
+        """
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        # A certificate somebody put on the list counts even without the one
+        # that signed it.
+        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+        try:
+            context.load_default_certs()
+        except ssl.SSLError:
+            pass            # a damaged entry in the Windows store
+        if certifi is not None:
+            try:
+                context.load_verify_locations(cafile=certifi.where())
+            except OSError:
+                pass        # the system's list may do; if not, the check says so
+        return context
+
     def fetch_emails_to_tasks(self):
         """
         Fetches emails from the configured IMAP account and creates tasks in the 'hide' project.
@@ -2452,9 +2490,12 @@ class TimeTracker:
             # timeout: with neither, a mail server that cannot be reached -
             # or answers and then falls silent - left this waiting for good,
             # and the window or the MCP tool waiting with it (issue #667).
-            connect = imaplib.IMAP4_SSL if use_ssl else imaplib.IMAP4
+            connect, options = imaplib.IMAP4, {}
+            if use_ssl:
+                connect = imaplib.IMAP4_SSL
+                options['ssl_context'] = self._mail_tls_context()
             mail = call_with_deadline(connect, self.IMAP_CONNECT_DEADLINE, server, port,
-                                      timeout=self.IMAP_SOCKET_TIMEOUT)
+                                      timeout=self.IMAP_SOCKET_TIMEOUT, **options)
 
             mail.login(user, password)
             mail.select("inbox")
@@ -2515,6 +2556,12 @@ class TimeTracker:
                     pass
             return count, _("The mail server did not answer in time. Check the server "
                             "address and the internet connection.")
+        except ssl.SSLCertVerificationError as e:
+            # Refused while connecting, so nothing has been sent. The reason
+            # is OpenSSL's and in English, but it is what tells an expired
+            # certificate from a mistyped server address.
+            return 0, "%s (%s)" % (_("The server's certificate could not be verified."),
+                                   e.verify_message)
         except Exception as e:
             return 0, str(e)
 

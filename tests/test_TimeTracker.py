@@ -1441,7 +1441,8 @@ class TestTimeTracker(unittest.TestCase):
         """A server that answers and then falls silent: imaplib's timeout covers that."""
         self._import_emails(mock_imap_cls, mock_open, mock_exists, b"Subject: One\r\n\r\nx")
         mock_imap_cls.assert_called_once_with('imap.example.com', 993,
-                                              timeout=TimeTracker.IMAP_SOCKET_TIMEOUT)
+                                              timeout=TimeTracker.IMAP_SOCKET_TIMEOUT,
+                                              ssl_context=unittest.mock.ANY)
 
     @unittest.mock.patch('tt.TimeTracker.os.path.exists')
     @unittest.mock.patch('builtins.open', new_callable=unittest.mock.mock_open)

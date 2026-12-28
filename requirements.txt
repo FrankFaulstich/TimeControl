@@ -1,5 +1,9 @@
 pyperclip
 requests
+# The certificate authorities the e-mail import trusts besides the system's
+# (tt/TimeTracker.py). requests brings it along, but nothing here should
+# depend on that.
+certifi
 packaging
 streamlit
 pywebview
