@@ -3051,3 +3051,15 @@ msgstr "The data file is busy: it is being saved elsewhere at the moment, for ex
 
 msgid "The synchronisation files on this computer were busy. It will be tried again in a few seconds."
 msgstr "The synchronisation files on this computer were busy. It will be tried again in a few seconds."
+
+msgid "Encryption is switched on for this account, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+msgstr "Encryption is switched on for this account, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+
+msgid "End-to-end encryption is switched on, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+msgstr "End-to-end encryption is switched on, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+
+msgid "The server holds encrypted data, but end-to-end encryption is switched off on this device. Nothing has been changed here. The settings say how to continue, under End-to-end encryption."
+msgstr "The server holds encrypted data, but end-to-end encryption is switched off on this device. Nothing has been changed here. The settings say how to continue, under End-to-end encryption."
+
+msgid "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."
+msgstr "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."

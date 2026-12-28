@@ -185,6 +185,30 @@ class TestThePassphraseIsTreatedAsUnrecoverable(unittest.TestCase):
             'the branch for an account already set up falls through to the '
             'form below it')
 
+    def test_an_account_encrypted_elsewhere_is_not_offered_the_setup_form(self):
+        """
+        Issue #717. Without the salt from the other device the form would make
+        a second one, and a key no other device has. So the screen says what
+        is missing instead, and the form itself asks the server first.
+        """
+        function = _function('render_encryption_settings')
+        guards = [node for node in ast.walk(function)
+                  if isinstance(node, ast.If) and any(
+                      getattr(inner, 'value', None) == 'e2ee_sealed_but_off'
+                      for inner in ast.walk(node.test))]
+        self.assertEqual(len(guards), 1)
+        self.assertIsInstance(guards[0].body[-1], ast.Return)
+        form = next(node.lineno for node in ast.walk(function)
+                    if getattr(node, 'value', None) == 'e2ee_enable_form')
+        self.assertLess(guards[0].lineno, form)
+
+        called = [node for node in ast.walk(function) if isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == 'enable']
+        self.assertTrue(all(len(node.args) == 1 for node in called),
+                        'the form sets encryption up without asking the server')
+        self.assertIn('sync_engine.set_up_encryption', _calls(function))
+
     def test_the_fingerprint_is_shown_once_the_key_is_held(self):
         self.assertIn('sync_secret.fingerprint_of',
                       _calls(_function('render_encryption_settings')))

@@ -1189,9 +1189,7 @@ def render_encryption_settings(config):
     if state == sync_secret.NO_SALT:
         st.error(_("Encryption is switched on for this account, but the settings "
                    "carry no salt to derive the key from. Copy config.json from "
-                   "the device that has it, or switch encryption off and on "
-                   "again to start over - which makes the data already on the "
-                   "server unreadable."))
+                   "the device that has it."))
         return
 
     if state in (sync_secret.LOCKED, sync_secret.STALE):
@@ -1248,6 +1246,17 @@ def render_encryption_settings(config):
             st.rerun()
         return
 
+    if sync_engine.failure_on_record()[0] == 'e2ee_sealed_but_off':
+        # Never set up here, but another device has encrypted this account.
+        # The form below would make a second salt, and with it a key no other
+        # device has (issue #717) - what is missing here is the first one.
+        st.warning(_("This account is already encrypted, but this device does not "
+                     "have its settings. Nothing is being sent; changes made here "
+                     "are kept until it can join in. Copy config.json from a "
+                     "device where encryption is on - it carries the salt - and "
+                     "start the app again. Then enter the same passphrase here."))
+        return
+
     # Off and never set up: the state nearly every installation is in.
     st.caption(_("Project and task names, notes and times are stored on the sync "
                  "server in plain text. Switching this on seals them on this "
@@ -1275,7 +1284,9 @@ def render_encryption_settings(config):
                 set_feedback(_("The two passphrases are not the same."), 'error')
             else:
                 with st.spinner(_("Deriving the key...")):
-                    updated, result = sync_secret.enable(config, first)
+                    # Asks the server first whether another device has
+                    # encrypted this account already.
+                    updated, result = sync_engine.set_up_encryption(config, first)
                 if result == sync_secret.READY:
                     save_config(updated)
                     set_feedback(_("Encryption is on. Write the passphrase down "

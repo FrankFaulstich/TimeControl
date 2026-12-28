@@ -328,9 +328,10 @@ def enable(config, passphrase=None):
     for the passphrase again would be no better, because a mistyped one
     derives a perfectly valid second key and breaks it just as quietly.
 
-    Starting over deliberately is still possible: switch off, remove the
-    `e2ee` block from config.json, switch on again. That is out of reach by
-    accident, which is the point.
+    This module cannot ask the server, so it cannot tell a new account from an
+    encrypted one whose config.json was never copied here. Setting it up from
+    a screen goes through sync_engine.set_up_encryption(), which asks first
+    and does not come here when the server already holds sealed data.
 
     :return: (config, state). The configuration is a new dict - the caller
              saves it - and the state is READY, or the reason it is not. After

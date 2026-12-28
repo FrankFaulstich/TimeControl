@@ -245,10 +245,11 @@ def _open_incoming(ops, key, account):
     Turns what the server handed back into operations this machine can apply.
 
     Plain operations pass through untouched. That is not laxity: while an
-    account is being switched over, a machine that has not been given the
-    passphrase yet still sends plain text, and refusing it would lose that
-    work rather than protect it. The direction that matters is the other one,
-    and it is refused - see below.
+    account is being switched over, a machine that has not met anything
+    sealed yet still sends plain text, and refusing it would lose that work
+    rather than protect it. The direction that matters is the other one, and
+    it is refused - see below, and _sealed_on_the_server() for the sending
+    side of it.
 
     The server stamps `s` and `dev` onto every entry as it stores it
     (tc_log_append() in php-server/tc/lib/oplog.php), outside anything that was sealed.
@@ -410,6 +411,10 @@ _DEFAULT_STATE = {
     # a cycle has been able to seal; 0 for an account that was encrypted
     # before it ever synchronised, which has no readable past to be rid of.
     'sealed_from': None,
+    # How far a machine without encryption has looked through the server's
+    # log and found nothing sealed, and whose log that was. See
+    # _plain_so_far().
+    'plain_to': None,
     # Which key the server's snapshot is sealed with, as the envelope named
     # it. None for a snapshot in plain text, and for no snapshot at all.
     # Only ever a hint - the identifier is not authenticated - so nothing is
@@ -851,7 +856,7 @@ def _drop_inbox_for_reset():
         pass
 
 
-def _nothing_to_do(state, since, outbox):
+def _nothing_to_do(state, since, outbox, looked_as=None):
     """
     The cheap poll, for a cycle with nothing of its own to send.
 
@@ -916,12 +921,197 @@ def _nothing_to_do(state, since, outbox):
     # by a cycle that reached head, and a machine with nothing to do is
     # precisely a machine that is at head - so leaving this out would mean a
     # quiet installation never published a snapshot at all.
-    _offer_staged_snapshot(head, outbox)
+    _offer_staged_snapshot(head, outbox, looked_as)
     sync_log.log('cycle.idle', head=head)
     return {'ok': True, 'sent': 0, 'received': 0, 'more': False}
 
 
+def _reread_settings():
+    """
+    What config.json says now, or None when it cannot be read.
+
+    Every entry point keeps its config.json in the working directory. The
+    worker of an MCP, REST or SOAP server that nobody has called since does
+    not know that encryption was switched on in the interface.
+    """
+    try:
+        with open('config.json', 'r', encoding='utf-8') as f:
+            config = json.load(f)
+        return config if isinstance(config, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _never_encrypted_here():
+    """
+    Whether encryption is off and the settings do not say it was ever on.
+
+    An account that was never encrypted looks like that, and so does an
+    encrypted one whose config.json was not copied here (issue #717). A
+    machine that switched encryption off on purpose still has the salt.
+    """
+    return (sync_secret.status(_config_seen)[0] == sync_secret.OFF
+            and not sync_secret.is_set_up(_config_seen))
+
+
+def _signed_in_as():
+    """Server and user name, or (None, None). Signing in elsewhere changes it."""
+    creds = sync_client.load_credentials() or {}
+    return creds.get('base_url'), creds.get('username')
+
+
+def _plain_so_far(state, who):
+    """
+    How far this machine has looked and found nothing sealed.
+
+    A mark of its own rather than the cursor, which proves less than it seems
+    to: a version from before encryption moved it past sealed work without a
+    word, a sealed snapshot can stand exactly at it, and after signing in
+    elsewhere it belongs to another log. So the mark names its server and
+    account, and counts for nothing anywhere else.
+
+    :param who: Whose log is asked about, from _signed_in_as().
+    :return: (position in the log, position of the snapshot looked at)
+    """
+    mark = state.get('plain_to')
+    if (isinstance(mark, dict)
+            and (mark.get('base_url'), mark.get('username')) == who):
+        return int(mark.get('log') or 0), int(mark.get('snapshot') or 0)
+    return 0, 0
+
+
+def _plain_mark(who, log, snapshot):
+    return {'base_url': who[0], 'username': who[1],
+            'log': log, 'snapshot': snapshot}
+
+
+# What _look_for_sealed() answers when it ran out of pages before the end.
+_NOT_THROUGH = 'not_through'
+
+
+def _look_for_sealed(pages=None):
+    """
+    Whether the server holds anything sealed, in its log or as its snapshot.
+
+    Goes on from where the last look ended, so ordinarily this is one small
+    request. Files nothing and does not move the cursor: what it fetches is
+    fetched again by the cycle that applies it, which matters once, when a
+    machine joins. How far it got is kept even when it fails half way, or a
+    long log would never be looked through over a bad connection.
+
+    :param pages: Stop after so many. None to go to the end.
+    :return: None when there is nothing, 'e2ee_sealed_but_off' when there is,
+             _NOT_THROUGH, or the code of the failure that kept it from
+             finding out. Not knowing is not an all-clear: nothing may be
+             sent on anything but None.
+    """
+    who = _signed_in_as()
+    began = at, seen = _plain_so_far(read_state(), who)
+    started_over = False
+
+    def look():
+        nonlocal at, seen, started_over
+        fetched = 0
+        while pages is None or fetched < pages:
+            page = sync_client.pull(at)
+            fetched += 1
+            if not page.get('ok'):
+                return page.get('error') or 'unreachable'
+
+            head = int(page.get('head', 0))
+            if head < at:
+                # A log only grows, so this is another one.
+                if started_over:
+                    return 'bad_response'
+                at, seen, started_over = 0, 0, True
+                continue
+
+            covers = int(page.get('snapshot_seq') or 0)
+            if covers and covers != seen:
+                # Also when it lies below: an account that has just been
+                # encrypted gets a sealed snapshot at the very point every
+                # machine has already read up to.
+                snapshot = sync_client.get_snapshot()
+                if not snapshot.get('ok'):
+                    return 'snapshot_unavailable'
+                if sync_crypto.is_sealed_document(snapshot.get('document')):
+                    return 'e2ee_sealed_but_off'
+                if int(snapshot.get('seq') or 0) < covers:
+                    return 'bad_response'
+                seen = int(snapshot['seq'])
+                at = max(at, seen)
+                continue
+
+            ops = page.get('ops') or []
+            if any(sync_crypto.is_sealed(op) for op in ops):
+                return 'e2ee_sealed_but_off'
+            if not page.get('more') and not page.get('needs_snapshot'):
+                at = head
+                return None
+            reached = max([int(op.get('s', 0)) for op in ops] or [at])
+            if reached <= at:
+                return 'bad_response'       # an answer that leads nowhere
+            at = reached
+        return _NOT_THROUGH
+
+    found = look()
+    if _signed_in_as() != who:
+        # Somebody signed in elsewhere meanwhile. The answers may come from
+        # two logs, so they say nothing about either.
+        return _look_for_sealed(pages)
+    if (at, seen) != began:
+        write_state({'plain_to': _plain_mark(who, at, seen)})
+    return found
+
+
+def _look_before_sending(queued):
+    """
+    Makes sure nothing on the server is sealed before anything readable goes
+    there, because it cannot be taken back (issue #717).
+
+    What another machine seals between this look and the push that follows is
+    not seen. The next look finds it, and nothing goes out after.
+
+    :return: The outcome to end the cycle with, or None to go on.
+    """
+    found = _look_for_sealed(MAX_PAGES_PER_CYCLE)
+    if found is None:
+        return None
+    sync_log.log('e2ee.not_sent', why=found, queued=queued)
+    if found == _NOT_THROUGH:
+        return {'ok': True, 'sent': 0, 'received': 0, 'progressed': True, 'more': True}
+    return _record_failure(found)
+
+
+def set_up_encryption(config, passphrase):
+    """
+    Switches encryption on for the first time, if this account has none yet.
+
+    The settings screen comes here rather than to sync_secret.enable(), which
+    makes a new salt whenever the settings carry none. For an account that is
+    already encrypted that is a second salt: a different key even for the
+    same passphrase, and every other machine stops at the first thing sealed
+    with it (issue #717). So the server is asked first - and when it cannot
+    be asked, nothing is set up.
+
+    :return: (config, state) as enable() returns them, with the code of the
+             failure in place of the state when nothing was set up.
+    :rtype: tuple
+    """
+    if not sync_secret.is_set_up(config) and sync_client.load_credentials():
+        blocked = _look_for_sealed()
+        if blocked is not None:
+            sync_log.log('e2ee.not_set_up', error=blocked)
+            if blocked == 'e2ee_sealed_but_off':
+                # On record, so that the screen drawn next explains it
+                # instead of offering the same form again.
+                _record_failure(blocked)
+            return config, blocked
+    return sync_secret.enable(config, passphrase)
+
+
 def _run_cycle_locked(outbox):
+    global _config_seen
     state = read_state()
 
     # Before anything is sent. The token belongs to the server that issued it,
@@ -942,6 +1132,10 @@ def _run_cycle_locked(outbox):
     # other machines expect to be sealed, and pulling would fetch sealed ones
     # this machine could only throw away. Each of these waits on a person, so
     # each is terminal and the interface says which.
+    if _never_encrypted_here():
+        current = _reread_settings()
+        if sync_secret.is_set_up(current):
+            _config_seen = current
     sealing, key, account = _sealing()
     if sealing == sync_secret.LOCKED:
         return _record_failure('e2ee_locked')
@@ -962,6 +1156,22 @@ def _run_cycle_locked(outbox):
     # cycle only to send the first few hundred (issue #647).
     sending = outbox.head(sync_client.MAX_OPS_PER_CALL)
 
+    # Before anything leaves, operations here or a staged document at the end
+    # of the cycle.
+    who = _signed_in_as()
+    never_encrypted = _never_encrypted_here()
+    looked_as = None        # whose log was looked through in this cycle
+    if never_encrypted and (sending or state.get('snapshot_staged')):
+        stopped = _look_before_sending(len(sending))
+        if stopped is not None:
+            return stopped
+        if _signed_in_as() != who:
+            # Signed in elsewhere meanwhile. From the start, for that account.
+            return {'ok': True, 'sent': 0, 'received': 0,
+                    'progressed': True, 'more': True}
+        looked_as = who
+        state = read_state()
+
     if not sending:
         # Nothing that can be sent - but perhaps a line that never can, the
         # end of a write cut short, which would otherwise be counted as
@@ -971,7 +1181,7 @@ def _run_cycle_locked(outbox):
                 outbox.drop_damaged()
         except (OSError, LockTimeout):
             pass
-        quiet = _nothing_to_do(state, since, outbox)
+        quiet = _nothing_to_do(state, since, outbox, looked_as)
         if quiet is not None:
             return quiet
 
@@ -1008,9 +1218,14 @@ def _run_cycle_locked(outbox):
         # The counters go with it. They describe positions in a log this is
         # no longer reading, and carried over they would meet the same numbers
         # again from the start and call every one of them a replay.
+        # So does the mark of how far this machine looked, and a document
+        # staged for the old log. Not 'snapshot_seq' and 'sealed_from': reset,
+        # they would have offer_snapshot() publish this machine's document at
+        # once, and it does not hold what the new log begins with (see above).
         state = write_state({'base_seq': 0, 'seeded': False,
-                             'device_lc': {},
+                             'device_lc': {}, 'plain_to': None,
                              'account': _current_account()})
+        _discard_staged_snapshot()
         _drop_inbox_for_reset()
         since = 0
 
@@ -1068,6 +1283,13 @@ def _run_cycle_locked(outbox):
                 # Keep the contiguous run we did get; the rest comes next
                 # time. The cursor below advances only over what is in hand.
                 failure = fetched.get('error') or 'unreachable'
+                break
+            if fetched.get('needs_snapshot'):
+                # One went up since the push was answered. No operations come
+                # with this, and it says nothing about being at the end: taken
+                # for that, the cursor would pass what the snapshot stands
+                # for. Left as unfinished, the next cycle fetches it.
+                truncated = True
                 break
             page = fetched.get('ops') or []
             incoming.extend(page)
@@ -1135,18 +1357,30 @@ def _run_cycle_locked(outbox):
     if failure is not None:
         return _record_failure(failure)
 
-    write_state({
+    outcome = {
         'last_ok': int(time.time()),
         'last_error': None,
         'failures': 0,
         'next_attempt': 0,
         'server_head': max(head, reached),
         'account': _current_account(),
-    })
+    }
+    looked, snapshot = _plain_so_far(state, who)
+    came_through = {int(op.get('s', 0)) for op in incoming}
+    if (never_encrypted and _signed_in_as() == who
+            and int(result.get('snapshot_seq') or 0) == snapshot
+            and reached > looked
+            and came_through.issuperset(range(looked + 1, reached + 1))):
+        # Every operation above the point looked at was in hand just now, and
+        # none was sealed. Without this the next look would fetch them all
+        # again. Every one, because the reply to a push leaves out what this
+        # device sent itself - sealed, perhaps, before its settings were lost.
+        outcome['plain_to'] = _plain_mark(who, reached, snapshot)
+    write_state(outcome)
     # Last, and only after a cycle that got everything: the server takes a
     # snapshot only from a machine that is at head, and this is the one moment
     # this machine knows it was.
-    _offer_staged_snapshot(max(head, reached), outbox)
+    _offer_staged_snapshot(max(head, reached), outbox, looked_as)
     sync_log.log('cycle.ok', sent=len(batch), received=len(incoming),
                  head=head, reached=reached)
     return {'ok': True, 'sent': len(batch), 'received': len(incoming),
@@ -1375,7 +1609,7 @@ def _discard_staged_snapshot():
     write_state({'snapshot_staged': 0})
 
 
-def _offer_staged_snapshot(head, outbox):
+def _offer_staged_snapshot(head, outbox, looked_as=None):
     """
     Sends a document the drawing thread prepared, if it still describes head.
 
@@ -1383,6 +1617,9 @@ def _offer_staged_snapshot(head, outbox):
     again anyway: between the staging and here the log can have moved, and a
     snapshot that does not sit exactly at head is refused by the server -
     rightly, because its uploader cannot then have held all of it.
+
+    :param looked_as: Whose log this cycle looked through for sealed data
+                      before sending anything, None when it did not.
     """
     state = read_state()
     staged = int(state.get('snapshot_staged') or 0)
@@ -1399,6 +1636,15 @@ def _offer_staged_snapshot(head, outbox):
         sync_log.log('snapshot.stale', staged=staged, head=head, queued=still_queued)
         _discard_staged_snapshot()
         return
+
+    never_encrypted = _never_encrypted_here()
+    if never_encrypted:
+        looked, _seen = _plain_so_far(state, looked_as)
+        if looked_as is None or looked_as != _signed_in_as() or looked < staged:
+            # Staged while the cycle was already under way, so nobody has
+            # looked whether the account is encrypted. The next cycle finds
+            # it at its start, and does.
+            return
 
     document = _read_staged_snapshot()
     if document is None:
@@ -1436,7 +1682,13 @@ def _offer_staged_snapshot(head, outbox):
 
     reply = sync_client.put_snapshot(staged, document)
     if reply.get('ok'):
-        write_state({'snapshot_seq': int(reply.get('snapshot_seq') or staged)})
+        covers = int(reply.get('snapshot_seq') or staged)
+        changes = {'snapshot_seq': covers}
+        if never_encrypted and key is None and staged == covers:
+            # Its own document, sent in plain text a moment ago: no need to
+            # fetch it back to see that it is not sealed.
+            changes['plain_to'] = _plain_mark(looked_as, looked, covers)
+        write_state(changes)
         sync_log.log('snapshot.offered', seq=staged,
                      retired=int(reply.get('retired') or 0),
                      deleted=int(reply.get('deleted') or 0))
@@ -1861,7 +2113,14 @@ def _blocked(state):
     or a token that has been revoked answers the same way every time - so
     without this, the backoff would exist on paper and every navigation would
     still go and ask.
+
+    One failure is not everybody's. The state is shared by every process on
+    this machine, and a second installation without the encryption settings
+    stops at sealed data. One that has them does not wait for that.
     """
+    if (state.get('last_error') == 'e2ee_sealed_but_off'
+            and sync_secret.status(_config_seen)[0] == sync_secret.READY):
+        return False
     return int(state.get('next_attempt', 0)) > time.time()
 
 

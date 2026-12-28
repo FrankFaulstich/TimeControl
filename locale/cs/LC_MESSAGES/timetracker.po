@@ -2964,8 +2964,8 @@ msgstr "Otisk klíče: {fingerprint}"
 msgid "Sign in above first. Encryption is tied to the account, so it cannot be set up before this device knows which one it is."
 msgstr "Nejprve se přihlaste výše. Šifrování je vázáno na účet a nelze je nastavit dříve, než toto zařízení ví, o který účet jde."
 
-msgid "Encryption is switched on for this account, but the settings carry no salt to derive the key from. Copy config.json from the device that has it, or switch encryption off and on again to start over - which makes the data already on the server unreadable."
-msgstr "Šifrování je pro tento účet zapnuté, ale nastavení neobsahuje sůl, ze které by se klíč odvodil. Zkopírujte config.json ze zařízení, které ji má, nebo šifrování vypněte a znovu zapněte a začněte znovu – tím se data již uložená na serveru stanou nečitelnými."
+msgid "Encryption is switched on for this account, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+msgstr "Šifrování je pro tento účet zapnuté, ale nastavení neobsahuje sůl, ze které by se klíč odvodil. Zkopírujte config.json ze zařízení, které ji má."
 
 msgid "On for this account, but this device does not have the key yet. Nothing is being synchronised until you enter the passphrase."
 msgstr ""
@@ -3052,13 +3052,11 @@ msgstr ""
 "Uložený klíč k těmto nastavením nepatří – sůl nebo účet se od jeho vytvoření "
 "změnily. Zadejte šifrovací heslo znovu v nastavení."
 
-msgid "End-to-end encryption is switched on, but the settings carry no salt to derive the key from. Switch it off and on again, or copy the settings from the device that has it."
-msgstr "Koncové šifrování je zapnuté, ale nastavení neobsahuje sůl, ze které by se klíč odvodil. Vypněte je a znovu zapněte, nebo zkopírujte nastavení ze zařízení, které ji má."
+msgid "End-to-end encryption is switched on, but the settings carry no salt to derive the key from. Copy config.json from the device that has it."
+msgstr "Koncové šifrování je zapnuté, ale nastavení neobsahuje sůl, ze které by se klíč odvodil. Zkopírujte config.json ze zařízení, které ji má."
 
-msgid "The server holds encrypted data, but end-to-end encryption is switched off on this device. Nothing has been changed here. Switch it on and enter the passphrase."
-msgstr ""
-"Na serveru jsou šifrovaná data, ale na tomto zařízení je koncové šifrování "
-"vypnuté. Zde se nic nezměnilo. Zapněte je a zadejte šifrovací heslo."
+msgid "The server holds encrypted data, but end-to-end encryption is switched off on this device. Nothing has been changed here. The settings say how to continue, under End-to-end encryption."
+msgstr "Na serveru jsou šifrovaná data, ale na tomto zařízení je koncové šifrování vypnuté. Zde se nic nezměnilo. Jak pokračovat, najdete v nastavení v části Koncové šifrování."
 
 msgid "Encrypted data arrived that this device could not read. Nothing has been changed here. Check that the passphrase is the same one the other device uses."
 msgstr ""
@@ -3373,3 +3371,6 @@ msgstr "Datový soubor je právě obsazený: ukládá se jinde, například serv
 
 msgid "The synchronisation files on this computer were busy. It will be tried again in a few seconds."
 msgstr "Synchronizační soubory na tomto počítači byly obsazené. Za několik sekund se to zkusí znovu."
+
+msgid "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."
+msgstr "Tento účet je již šifrovaný, ale toto zařízení nemá jeho nastavení. Nic se neodesílá; změny provedené zde zůstanou zachovány, dokud se zařízení nebude moci zapojit. Zkopírujte config.json ze zařízení, na kterém je šifrování zapnuté – obsahuje sůl – a spusťte aplikaci znovu. Poté zde zadejte stejné šifrovací heslo."

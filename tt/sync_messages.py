@@ -121,13 +121,12 @@ def _messages():
                         "or the account has changed since it was made. Enter the "
                         "passphrase again in the settings."),
         'e2ee_no_salt': _("End-to-end encryption is switched on, but the settings "
-                          "carry no salt to derive the key from. Switch it off and "
-                          "on again, or copy the settings from the device that has "
-                          "it."),
+                          "carry no salt to derive the key from. Copy config.json "
+                          "from the device that has it."),
         'e2ee_sealed_but_off': _("The server holds encrypted data, but end-to-end "
                                  "encryption is switched off on this device. Nothing "
-                                 "has been changed here. Switch it on and enter the "
-                                 "passphrase."),
+                                 "has been changed here. The settings say how to "
+                                 "continue, under End-to-end encryption."),
         'e2ee_cannot_open': _("Encrypted data arrived that this device could not read. "
                               "Nothing has been changed here. Check that the passphrase "
                               "is the same one the other device uses."),

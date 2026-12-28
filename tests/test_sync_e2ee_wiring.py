@@ -116,6 +116,10 @@ class WiringTestCase(unittest.TestCase):
 
         self.addCleanup(setattr, sync_engine, '_config_seen',
                         sync_engine._config_seen)
+        # Not the config.json of the folder the tests happen to run in.
+        self.addCleanup(setattr, sync_engine, '_reread_settings',
+                        sync_engine._reread_settings)
+        sync_engine._reread_settings = lambda: None
         self.outbox = Outbox()
 
     # -- helpers -----------------------------------------------------------
@@ -468,6 +472,456 @@ class TestItDoesNotTalkAtAllWhenItCannotTakePart(WiringTestCase):
         self.assertEqual(len(self.outbox.pending()), 1)
 
 
+class TestAMachineWithoutTheSaltSendsNothingToASealedAccount(WiringTestCase):
+    """
+    Issue #717. A config.json that was never copied across looks like an
+    account that was never encrypted, so the queue went out readable before
+    the first sealed operation came in - and again after every waiting time.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.key = sync_crypto.derive_key('gemeinsame Passphrase',
+                                          bytes.fromhex(SALT), **FAST)
+        self.use(config())
+        self.document = None
+        self.offered = []
+        saved = (sync_client.get_snapshot, sync_client.put_snapshot)
+        self.addCleanup(lambda: (setattr(sync_client, 'get_snapshot', saved[0]),
+                                 setattr(sync_client, 'put_snapshot', saved[1])))
+        sync_client.get_snapshot = lambda: (
+            {'ok': True, 'seq': self.document[0], 'document': self.document[1]}
+            if self.document else {'ok': False, 'error': 'no_snapshot'})
+        sync_client.put_snapshot = lambda seq, doc: (
+            self.offered.append(doc) or {'ok': True, 'snapshot_seq': seq})
+
+    def queue_one(self, name='Kundentermin'):
+        self.outbox.append('task.set', uid=T1, f={'task_name': name})
+
+    def cycle(self):
+        sync_engine.write_state({'next_attempt': 0})
+        return sync_engine.run_cycle(self.outbox)
+
+    def assert_nothing_sent(self):
+        self.assertEqual([op for batch in self.server.pushed for op in batch], [])
+
+    def snapshot_at(self, seq, document):
+        """The server has retired everything up to `seq` for a document."""
+        self.document = (seq, document)
+        real = self.server.pull
+
+        def pull(since, limit=500):
+            if since < seq:
+                self.server.calls.append('pull')
+                return {'ok': True, 'head': len(self.server.log), 'ops': [],
+                        'more': False, 'snapshot_seq': seq, 'needs_snapshot': True}
+            return dict(real(since, limit), snapshot_seq=seq)
+
+        def push(since, ops, real=self.server.push):
+            reply = dict(real(since, ops), snapshot_seq=seq)
+            return dict(reply, ops=[], needs_snapshot=True) if since < seq else reply
+        sync_client.pull, sync_client.push = pull, push
+
+    # -- the case from the issue ------------------------------------------
+
+    def test_neither_the_first_cycle_nor_a_later_one_sends_anything(self):
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        for n in range(3):
+            self.queue_one('Termin %d' % n)
+            self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+        self.assertEqual(self.outbox.count(), 3, 'the changes have to be kept')
+        self.assertEqual(self.cursor(), 0)
+        self.assertEqual(self.inbox_ops(), [])
+
+    def test_a_machine_that_synced_unencrypted_until_now_stops_as_well(self):
+        self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': 1})
+        self.queue_one('davor')
+        self.assertTrue(self.cycle().get('ok'))
+        self.server.pushed.clear()
+
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.queue_one('danach')
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_a_sealed_snapshot_is_enough(self):
+        self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': 1})
+        self.snapshot_at(1, sync_crypto.seal_document(
+            {'projects': [{'uid': 'p' * 16}]}, self.key, ACCOUNT, 1))
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_sealed_work_behind_a_plain_snapshot_is_found(self):
+        self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': 1})
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.snapshot_at(1, {'projects': [{'uid': 'p' * 16}]})
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_the_waiting_changes_go_out_sealed_once_the_settings_are_here(self):
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.queue_one()
+        self.cycle()
+        self.hold_key()
+        self.use(config(switched_on()))
+        self.assertTrue(self.cycle().get('ok'))
+        sent = [op for batch in self.server.pushed for op in batch]
+        self.assertEqual([op['op'] for op in sent], [sync_crypto.SEALED_OP])
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_nothing_is_sent_while_the_server_cannot_be_asked(self):
+        self.queue_one()
+        sync_client.pull = lambda since, limit=500: {'ok': False, 'error': 'timeout'}
+        self.assertEqual(self.cycle().get('error'), 'timeout')
+        self.assert_nothing_sent()
+
+    def test_nor_without_any_settings_at_all(self):
+        """A process that never came through ensure_started()."""
+        self.use(None)
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_a_sealed_snapshot_at_our_own_position_is_seen(self):
+        """
+        What switching encryption on does when nothing else changes: the other
+        machine sends a sealed summary for the very point both had reached.
+        No operation above the cursor gives it away.
+        """
+        self.queue_one('davor')
+        self.assertTrue(self.cycle().get('ok'))
+        self.server.pushed.clear()
+        self.snapshot_at(1, sync_crypto.seal_document(
+            {'projects': [{'uid': 'p' * 16}]}, self.key, ACCOUNT, 1))
+        self.queue_one('danach')
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+        self.assertEqual(sync_engine.set_up_encryption(config(), 'p')[1],
+                         'e2ee_sealed_but_off')
+
+    def test_a_cursor_an_older_version_moved_past_sealed_work_proves_nothing(self):
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        sync_engine.write_state({'base_seq': 1, 'server_head': 1, 'account': ACCOUNT})
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_nor_does_a_look_at_another_server(self):
+        self.queue_one('dort')
+        self.assertTrue(self.cycle().get('ok'))
+        self.server.log.clear()
+        self.server.pushed.clear()
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        sync_client.load_credentials = lambda: {
+            'token': 't', 'base_url': 'https://other.invalid/tc', 'username': ACCOUNT}
+        self.queue_one('hier')
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_a_snapshot_arriving_in_mid_catch_up_is_not_stepped_over(self):
+        """
+        The reply to the push has more to come, and before the rest is
+        fetched a snapshot retires it. The cursor must not take that for the
+        end of the log.
+        """
+        for n in range(3):
+            self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
+        real = self.server.push
+        sync_client.push = lambda since, ops: dict(real(since, ops), ops=[], more=True)
+        sync_client.pull = lambda since, limit=500: {
+            'ok': True, 'head': 3, 'ops': [], 'more': False,
+            'snapshot_seq': 3, 'needs_snapshot': True}
+        self.use(config(dict(switched_on(), enabled=False)))
+        self.queue_one()
+        outcome = self.cycle()
+        self.assertTrue(outcome.get('more'))
+        self.assertEqual(sync_engine._since(sync_engine.read_state()), 0)
+
+    def test_a_look_cut_short_goes_on_where_it_stopped(self):
+        for n in range(6):
+            self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
+        real, asked = self.server.pull, []
+
+        def pull(since, limit=500):
+            asked.append(since)
+            if len(asked) == 3:
+                return {'ok': False, 'error': 'timeout'}
+            reply = real(since, limit)
+            return dict(reply, ops=reply['ops'][:2], more=len(reply['ops']) > 2)
+        sync_client.pull = pull
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'timeout')
+        self.assert_nothing_sent()
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(asked[:4], [0, 2, 4, 4])
+        self.assertEqual(len(self.server.pushed[-1]), 1)
+
+    def test_what_was_just_sent_is_not_fetched_again_to_look_at_it(self):
+        self.queue_one()
+        self.cycle()
+        asked = []
+        real = self.server.pull
+        sync_client.pull = lambda since, limit=500: (asked.append(since) or real(since))
+        self.queue_one()
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(asked, [1])
+
+    # -- several processes, one state -------------------------------------
+
+    def test_a_server_that_missed_the_switch_reads_the_settings_again(self):
+        """
+        An MCP server nobody has called since: its worker still has the
+        settings from before, and shares the queue with the interface.
+        """
+        self.hold_key()
+        sync_engine._reread_settings = lambda: config(switched_on())
+        self.queue_one()
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(self.server.pushed[0][0]['op'], sync_crypto.SEALED_OP)
+
+    def test_another_installation_does_not_stop_the_one_that_can_seal(self):
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        state = sync_engine.read_state()
+        self.assertTrue(sync_engine._blocked(state))
+        self.hold_key()
+        self.use(config(switched_on()))
+        self.assertFalse(sync_engine._blocked(state))
+
+    def test_with_nothing_to_send_an_idle_process_disturbs_nobody(self):
+        self.hold_key()
+        self.use(config(switched_on()))
+        self.queue_one()
+        self.cycle()
+        self.use(config())
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertIsNone(sync_engine.failure_on_record()[0])
+
+    def test_a_push_that_keeps_failing_still_backs_off(self):
+        self.queue_one()
+        sync_client.push = lambda since, ops: {'ok': False, 'error': 'timeout'}
+        for n in range(3):
+            self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
+            self.cycle()
+        self.assertEqual(sync_engine.failure_on_record(), ('timeout', 3))
+
+    # -- a machine that sealed before and lost its settings ---------------
+
+    def seal_then_lose_the_settings(self):
+        self.hold_key()
+        self.use(config(switched_on()))
+        self.queue_one()
+        self.assertTrue(self.cycle().get('ok'))
+        sync_engine.write_state({'base_seq': len(self.server.log)})
+        sync_engine.clear_inbox()
+        self.server.pushed.clear()
+        self.use(config())
+
+    def test_a_cursor_past_the_sealed_work_does_not_hide_it(self):
+        self.seal_then_lose_the_settings()
+        self.queue_one()
+        for _ in range(2):
+            self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    def test_nor_does_a_staged_document_go_up_with_an_empty_queue(self):
+        self.seal_then_lose_the_settings()
+        head = len(self.server.log)
+        sync_engine._write_staged_snapshot({'projects': [{'name': 'geheim'}]})
+        sync_engine.write_state({'snapshot_staged': head})
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assertEqual(self.offered, [])
+
+    def test_its_own_sealed_work_missing_from_a_reply_is_not_an_all_clear(self):
+        """
+        The reply to a push leaves out what this device sent itself. With an
+        older data.json - from a backup, or a second program folder - an idle
+        cycle passes that work without a word.
+        """
+        self.queue_one('davor')
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(sync_engine.read_state()['plain_to']['log'], 1)
+        self.seal_then_lose_the_settings()
+        sync_engine.write_state({'base_seq': 1})
+        self.assertTrue(self.cycle().get('ok'), 'nothing to send, nothing to stop')
+        self.assertEqual(sync_engine._since(sync_engine.read_state()), len(self.server.log))
+        self.assertEqual(sync_engine.read_state()['plain_to']['log'], 1)
+
+        self.server.pushed.clear()
+        self.queue_one('danach')
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+        self.assertEqual(sync_engine.set_up_encryption(config(), 'p')[1],
+                         'e2ee_sealed_but_off')
+
+    def test_nor_does_a_document_staged_while_the_cycle_is_running(self):
+        """A redraw stages one after the cycle decided it had nothing to send."""
+        self.seal_then_lose_the_settings()
+        real = self.server.head_reply
+
+        def head():
+            sync_engine._write_staged_snapshot({'projects': [{'name': 'geheim'}]})
+            sync_engine.write_state({'snapshot_staged': len(self.server.log)})
+            return real()
+        sync_client.head = head
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(self.offered, [])
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assertEqual(self.offered, [])
+
+    def test_in_an_unencrypted_account_it_goes_up_one_cycle_later(self):
+        self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': 1})
+        sync_engine.write_state({'base_seq': 1})
+        document = {'projects': [{'name': 'offen'}]}
+        real = self.server.head_reply
+
+        def head():
+            if not sync_engine.read_state()['snapshot_staged']:
+                sync_engine._write_staged_snapshot(document)
+                sync_engine.write_state({'snapshot_staged': 1})
+            return real()
+        sync_client.head = head
+        self.cycle()
+        self.assertEqual(self.offered, [])
+        self.cycle()
+        self.assertEqual(self.offered, [document])
+
+    def test_signing_in_elsewhere_during_the_look_takes_no_all_clear_along(self):
+        """The first account is plain, the second one is not."""
+        first, second = self.server, Server()
+        for n in range(3):
+            first.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
+        self.server = second
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.server = first
+
+        def pull(since, limit=500):
+            reply = first.pull(since, limit)
+            sync_client.pull, sync_client.push = second.pull, second.push
+            sync_client.load_credentials = lambda: {
+                'token': 't', 'base_url': 'https://example.invalid/tc',
+                'username': 'anna'}
+            return reply
+        sync_client.pull = pull
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assertEqual(first.pushed + second.pushed, [])
+        self.assertIsNone(sync_engine.read_state()['plain_to'])
+
+    def test_and_with_a_plain_second_account_the_change_still_arrives(self):
+        first, second = self.server, Server()
+
+        def pull(since, limit=500):
+            reply = first.pull(since, limit)
+            sync_client.pull, sync_client.push = second.pull, second.push
+            sync_client.load_credentials = lambda: {
+                'token': 't', 'base_url': 'https://example.invalid/tc',
+                'username': 'anna'}
+            return reply
+        sync_client.pull = pull
+        self.queue_one()
+        outcome = self.cycle()
+        self.assertTrue(outcome.get('ok') and outcome.get('more'))
+        self.assertEqual(second.pushed, [])
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(len(second.pushed), 1)
+        self.assertEqual(first.pushed, [])
+
+    def test_a_new_unencrypted_account_is_not_held_to_the_old_one(self):
+        self.seal_then_lose_the_settings()
+        self.server.log.clear()
+        self.server.max_lc = 0
+        self.queue_one('neues Konto')
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(self.server.pushed[-1][0]['op'], 'task.set')
+
+    def test_signing_in_to_a_sealed_account_looks_from_its_beginning(self):
+        sync_engine.write_state({'account': 'anna', 'base_seq': 1})
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        self.queue_one()
+        self.assertEqual(self.cycle().get('error'), 'e2ee_sealed_but_off')
+        self.assert_nothing_sent()
+
+    # -- what has to go on working ----------------------------------------
+
+    def test_switched_off_on_purpose_still_sends(self):
+        self.hold_key()
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, self.key)
+        sync_engine.write_state({'base_seq': 1})
+        self.use(config(dict(switched_on(), enabled=False)))
+        self.queue_one()
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual(self.server.pushed[0][0]['op'], 'task.set')
+        self.assertEqual(self.server.calls, ['push'])
+
+    def test_an_unencrypted_account_syncs_both_ways_in_one_cycle(self):
+        self.server.plant({'op': 'task.set', 'uid': T1,
+                           'f': {'task_name': 'fremd'}, 'lc': 1})
+        self.queue_one('eigen')
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual([op['f']['task_name'] for op in self.inbox_ops()],
+                         ['fremd', 'eigen'])
+        self.assertEqual(self.outbox.count(), 0)
+
+    def test_work_whose_answer_was_lost_keeps_its_place(self):
+        """
+        Ours is in the log already, and theirs came after it. Fetched without
+        our own, ours would be replayed on top of theirs.
+        """
+        self.queue_one('eigen')
+        self.server.push(0, self.outbox.pending())
+        self.server.plant({'op': 'task.set', 'uid': T1,
+                           'f': {'task_name': 'fremd'}, 'lc': 1})
+        real = self.server.push
+        sync_client.push = lambda since, ops: dict(
+            real(since, ops), dups=[op['lc'] for op in ops])
+        self.assertTrue(self.cycle().get('ok'))
+        self.assertEqual([(op['s'], op['f']['task_name']) for op in self.inbox_ops()],
+                         [(1, 'eigen'), (2, 'fremd')])
+        self.assertEqual(self.outbox.count(), 0)
+
+
+class TestNoSecondSaltForASealedAccount(WiringTestCase):
+    """Issue #717. The same passphrase with another salt is another key."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, sync_crypto, 'SCRYPT_N', sync_crypto.SCRYPT_N)
+        sync_crypto.SCRYPT_N = FAST['n']
+
+    def test_it_is_refused_and_the_reason_is_on_record(self):
+        key = sync_crypto.derive_key('p', bytes.fromhex(SALT), **FAST)
+        self.seal_from_other({'op': 'task.set', 'uid': T1, 'f': {}}, key)
+        before = config()
+        after, result = sync_engine.set_up_encryption(before, 'p')
+        self.assertEqual((after, result), (before, 'e2ee_sealed_but_off'))
+        self.assertIsNone(sync_secret.stored(), 'a second key was made')
+        self.assertEqual(sync_engine.failure_on_record()[0], 'e2ee_sealed_but_off')
+
+    def test_nor_when_the_server_cannot_be_asked(self):
+        sync_client.pull = lambda since, limit=500: {'ok': False, 'error': 'unreachable'}
+        after, result = sync_engine.set_up_encryption(config(), 'p')
+        self.assertEqual(result, 'unreachable')
+        self.assertFalse(sync_secret.is_set_up(after))
+        self.assertIsNone(sync_secret.stored())
+
+    def test_an_account_with_nothing_sealed_is_set_up_as_before(self):
+        self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': 1})
+        after, result = sync_engine.set_up_encryption(config(), 'p')
+        self.assertEqual(result, sync_secret.READY)
+        self.assertTrue(sync_secret.is_set_up(after))
+
+    def test_not_being_signed_in_is_reported_as_before(self):
+        sync_client.load_credentials = lambda: None
+        self.assertEqual(sync_engine.set_up_encryption(config(), 'p')[1],
+                         sync_secret.NOT_SIGNED_IN)
+
+
 class TheSnapshot(WiringTestCase):
     """
     A snapshot is the whole document in one piece - everything the individual
@@ -526,8 +980,10 @@ class TheSnapshot(WiringTestCase):
 
     def test_with_encryption_off_it_goes_up_as_before(self):
         self.use(config())
+        for n in range(5):
+            self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
         self._stage()
-        sync_engine._offer_staged_snapshot(5, self.outbox)
+        self.assertTrue(sync_engine.run_cycle(self.outbox).get('ok'))
         self.assertEqual(self.offered[0][1], self.DOCUMENT)
 
     def test_one_prepared_before_the_switch_is_sealed_on_its_way_out(self):
@@ -699,15 +1155,20 @@ class TestTheHistoryThatWasAlreadyThere(WiringTestCase):
         self.hold_key()
         self.use(config(switched_on()))
 
-    def test_a_switched_on_account_records_where_its_plain_past_ends(self):
+    def plain_past(self):
+        for n in range(140):
+            self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
         sync_engine.write_state({'base_seq': 140, 'server_head': 140})
+
+    def test_a_switched_on_account_records_where_its_plain_past_ends(self):
+        self.plain_past()
         self.outbox.append('task.set', uid=T1, f={'today': True})
         sync_engine.run_cycle(self.outbox)
         self.assertEqual(int(sync_engine.read_state().get('sealed_from')), 140)
 
     def test_the_mark_is_made_once_and_not_moved_afterwards(self):
         """Or every later cycle would declare the past clean as it went."""
-        sync_engine.write_state({'base_seq': 140, 'server_head': 140})
+        self.plain_past()
         self.outbox.append('task.set', uid=T1, f={'a': 1})
         sync_engine.run_cycle(self.outbox)
         first = int(sync_engine.read_state().get('sealed_from'))
@@ -715,6 +1176,30 @@ class TestTheHistoryThatWasAlreadyThere(WiringTestCase):
         self.outbox.append('task.set', uid=T1, f={'a': 2})
         sync_engine.run_cycle(self.outbox)
         self.assertEqual(int(sync_engine.read_state().get('sealed_from')), first)
+
+    def test_a_new_log_does_not_get_a_document_that_never_read_its_beginning(self):
+        """
+        The account was deleted and created again. The reply to the first push
+        was asked for from the old position, so what the new log begins with
+        does not arrive here - and offered as a snapshot, this machine's
+        document would take it away from everybody.
+        """
+        for n in range(4):
+            self.server.plant({'op': 'task.set', 'uid': T1, 'f': {}, 'lc': n + 1})
+        sync_engine.write_state({'base_seq': 140, 'server_head': 140,
+                                 'sealed_from': 3, 'snapshot_seq': 130})
+        sync_engine._write_staged_snapshot({'projects': [{'name': 'alt'}]})
+        sync_engine.write_state({'snapshot_staged': 5})
+        self.outbox.append('task.set', uid=T1, f={'today': True})
+        with unittest.mock.patch.object(sync_client, 'put_snapshot') as offered:
+            self.assertTrue(sync_engine.run_cycle(self.outbox).get('ok'))
+        offered.assert_not_called()
+
+        sync_engine.clear_inbox()
+        sync_engine.write_state({'base_seq': 5})
+        tracker = unittest.mock.Mock(data={'projects': [{'name': 'x'}]},
+                                     op_outbox=self.outbox)
+        self.assertEqual(sync_engine.offer_snapshot(tracker), 0)
 
     def test_an_account_encrypted_from_the_start_has_no_plain_past(self):
         self.outbox.append('task.set', uid=T1, f={'today': True})
