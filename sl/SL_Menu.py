@@ -986,18 +986,27 @@ def _forget_refused_cb(seen):
         pass
 
 
+def _forget_replaced_cb(seen):
+    """OK under the notices about what joining the sync account replaced."""
+    try:
+        sync_engine.forget_replaced(seen)
+    except (LockTimeout, OSError):
+        pass
+
+
 def render_sync_notice():
     """
     Says something about synchronisation only when there is something to say.
 
     Working synchronisation is meant to be invisible; a permanent "last
     synced at" line on every screen would be noise that stops being read, and
-    would then be no use on the day it matters. So this shows three things
+    would then be no use on the day it matters. So this shows four things
     and nothing else: tracked time that was discarded, because that is a loss
     the user did not ask for on this machine and would otherwise never learn
     about; changes that never left this machine because the queue of changes
-    waiting to be sent was full, a loss of the same kind (issue #653); and a
-    failure that only they can clear.
+    waiting to be sent was full, a loss of the same kind (issue #653); entries
+    of this machine that gave way to the server's version when it joined
+    (issue #720); and a failure that only they can clear.
     """
     if not SYNC_AVAILABLE or st.session_state.tracker.op_outbox is None:
         return
@@ -1043,6 +1052,19 @@ def render_sync_notice():
                          last=_sync_moment(refused['last'])))
         st.button(_("OK"), key="sync_refused_seen", on_click=_forget_refused_cb,
                   args=(refused['count'],))
+
+    # Entries that differed when this machine joined (issue #720). It cannot
+    # tell an old value from a change that was never sent, so the user is told
+    # where to look, and it stays until they have seen it.
+    replaced = snapshot.get('replaced') or []
+    for one in replaced:
+        st.warning(_("{count} entries on this device differed from the sync server. "
+                     "The server's version was kept. The data as it was before is "
+                     "in {path}").format(count=one.get('count'),
+                                         path='`%s`' % one.get('copy')))
+    if replaced:
+        st.button(_("OK"), key="sync_replaced_seen", on_click=_forget_replaced_cb,
+                  args=([one.get('copy') for one in replaced],))
 
     if snapshot['state'] != 'failing':
         return

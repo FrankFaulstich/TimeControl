@@ -603,7 +603,15 @@ class Outbox:
                 pass
         return next_lc
 
-    def extend(self, operations, allow_overflow=False):
+    def offered_lcs(self):
+        """The numbers of the operations still queued from offered batches."""
+        ranges = self._seed_ranges()
+        if not ranges:
+            return []
+        return [int(op['lc']) for op in self.pending()
+                if any(first <= int(op['lc']) <= last for first, last in ranges)]
+
+    def extend(self, operations, allow_overflow=False, replacing=()):
         """
         Adds many operations at once, numbered consecutively.
 
@@ -625,11 +633,19 @@ class Outbox:
                     is noted as one, and what is left of it is not counted
                     against the limit afterwards either (issue #653): the
                     changes made while it drains are what the limit is for.
+        :param replacing: Numbers of queued operations to take out in the same
+                    step, for a machine that joins an account: what it offers
+                    stands for what was queued before, and sent as well, that
+                    would undo part of it (issue #720). Whoever reads the
+                    queue, and however this ends, finds either all of it done
+                    or nothing.
         :return: The numbers handed out.
         :raises OutboxFull: when the queue would grow past the limit.
         """
         operations = list(operations)
+        replacing = {int(lc) for lc in replacing}
         if not operations:
+            self.drop(replacing)
             return []
         os.makedirs(os.path.dirname(self.path) or '.', exist_ok=True)
         with locked(self.lock_path):
@@ -657,12 +673,19 @@ class Outbox:
                 # much more generous - the side to err on. The other order
                 # could leave a batch that counts against it.
                 self._note_seeds(numbers[0], numbers[-1])
-            with open(self.path, 'a', encoding='utf-8') as f:
+            path, mode = self.path, 'a'
+            if replacing:
+                lines = [json.dumps(entry, ensure_ascii=False) for entry in self.pending()
+                         if int(entry['lc']) not in replacing] + lines
+                path, mode, newline_first = self.path + '.tmp', 'w', False
+            with open(path, mode, encoding='utf-8') as f:
                 f.write(('\n' if newline_first else '') + '\n'.join(lines) + '\n')
             try:
-                os.chmod(self.path, 0o600)
+                os.chmod(path, 0o600)
             except OSError:
                 pass
+            if replacing:
+                os.replace(path, self.path)
         return numbers
 
     def drop(self, acknowledged_lcs):

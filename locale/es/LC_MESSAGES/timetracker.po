@@ -3525,6 +3525,9 @@ msgstr "{count} cambios hechos desde {since} solo se guardaron en este equipo."
 msgid "{count} changes made between {since} and {last} were not synchronised, because the queue of changes waiting to be sent was full. They were kept on this machine only."
 msgstr "{count} cambios hechos entre {since} y {last} no se sincronizaron porque la cola de cambios pendientes de envío estaba llena. Solo se guardaron en este equipo."
 
+msgid "{count} entries on this device differed from the sync server. The server's version was kept. The data as it was before is in {path}"
+msgstr "{count} entradas de este dispositivo diferían de las del servidor de sincronización. Se ha conservado la versión del servidor. Los datos tal como estaban antes se encuentran en {path}"
+
 msgid "OK"
 msgstr "Aceptar"
 

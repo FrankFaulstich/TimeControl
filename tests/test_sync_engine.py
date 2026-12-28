@@ -165,7 +165,17 @@ class EngineTestCase(unittest.TestCase):
         self._real_reread = sync_engine._reread_settings
         sync_engine._reread_settings = lambda: None
 
+        # A machine in ordinary operation. One that has not joined yet reads
+        # the whole log before it sends anything (tests/test_sync_join.py).
+        sync_engine.write_state({'seeded': True, 'joined': True})
         self.outbox = Outbox()
+
+    def join(self, tracker):
+        """What a machine does at its first sign-in, start to finish."""
+        sync_engine.write_state({'seeded': False, 'join': None})
+        sync_engine.offer_document(tracker)
+        sync_engine.run_cycle(self.outbox)
+        return sync_engine.apply_pending(tracker)
 
     def without_the_look(self):
         """
@@ -391,7 +401,7 @@ class TestTheCheapPoll(EngineTestCase):
                                  'seeded': True})
         sync_engine.run_cycle(self.outbox)
 
-        self.assertIn('push', self.actions(), "the reset never happened")
+        self.assertNotIn('push', self.actions(), "sent before the other log was read")
         state = sync_engine.read_state()
         self.assertFalse(state['seeded'], "it did not start again from scratch")
         self.assertEqual(state['account'], 'somebody-new')
@@ -828,26 +838,30 @@ class TestOfferingTheExistingDocument(EngineTestCase):
         self.tracker.add_task('Existing', 'Older work')
         self.empty_the_queue()
 
-        queued = sync_engine.offer_document(self.tracker)
+        queued = self.join(self.tracker)['offered']
 
         self.assertGreater(queued, 0)
         from tt.sync_apply import seed_operations
         self.assertEqual([o['op'] for o in self.outbox.pending()],
-                         [o['op'] for o in seed_operations(self.tracker.data)])
+                         [o['op'] for o in seed_operations(self.tracker.data, only_new=True)])
 
     def test_it_is_offered_only_once(self):
         self.tracker.add_main_project('Existing')
-        sync_engine.offer_document(self.tracker)
+        self.join(self.tracker)
         self.empty_the_queue()
 
-        self.assertEqual(sync_engine.offer_document(self.tracker), 0)
+        self.assertFalse(sync_engine.offer_document(self.tracker))
+        sync_engine.run_cycle(self.outbox)
+        sync_engine.apply_pending(self.tracker)
         self.assertEqual(self.outbox.pending(), [])
 
     def test_nothing_is_offered_before_signing_in(self):
+        sync_engine.write_state({'seeded': False})
         sync_client.load_credentials = lambda: None
         self.tracker.add_main_project('Existing')
         self.empty_the_queue()
-        self.assertEqual(sync_engine.offer_document(self.tracker), 0)
+        self.assertFalse(sync_engine.offer_document(self.tracker))
+        self.assertIsNone(sync_engine.read_state()['join'])
 
     def test_a_document_offered_here_rebuilds_on_the_other_machine(self):
         self.tracker.add_main_project('Website')
@@ -856,7 +870,7 @@ class TestOfferingTheExistingDocument(EngineTestCase):
         self.tracker.stop_work()
         self.empty_the_queue()
 
-        sync_engine.offer_document(self.tracker)
+        self.join(self.tracker)
         sync_engine.run_cycle(self.outbox)
 
         elsewhere = {'projects': [], 'next_id': 1, '_deleted': [], 'schema_version': 2}
@@ -1259,7 +1273,7 @@ class TestTheQueueAndTheLogDisagreeing(EngineTestCase):
         real = sync_engine.write_state
 
         def refuse(changes, required=False):
-            if 'base_seq' in changes:
+            if 'base_seq' in (changes(real({})) if callable(changes) else changes):
                 raise OSError("read-only file system")
             return real(changes)
         sync_engine.write_state = refuse
@@ -1343,16 +1357,16 @@ class TestOfferingIsDoneOnce(EngineTestCase):
             return real_append(op, **fields)
         self.outbox.append = counted
 
-        queued = sync_engine.offer_document(self.tracker)
+        queued = self.join(self.tracker)['offered']
 
         from tt.sync_apply import seed_operations
-        self.assertEqual(queued, len(seed_operations(self.tracker.data)))
+        self.assertEqual(queued, len(seed_operations(self.tracker.data, only_new=True)))
         self.assertEqual(calls['n'], 0, "it still appends one at a time")
 
         # Numbered consecutively, and above the mark left by the changes that
         # were made and then cleared - the server refuses anything at or
         # below a number it has already seen from this device.
-        expected = len(seed_operations(self.tracker.data))
+        expected = len(seed_operations(self.tracker.data, only_new=True))
         numbers = [e['lc'] for e in self.outbox.pending()]
         self.assertEqual(len(numbers), expected)
         self.assertEqual(numbers, list(range(numbers[0], numbers[0] + expected)))
@@ -1370,12 +1384,16 @@ class TestOfferingIsDoneOnce(EngineTestCase):
         self.tracker.add_task('P', 'T')
         self.empty_the_queue()
 
+        sync_engine.write_state({'seeded': False})
+        sync_engine.offer_document(self.tracker)
+        sync_engine.run_cycle(self.outbox)
         counts = []
         barrier = _t.Barrier(2)
 
         def offer():
             barrier.wait()
-            counts.append(sync_engine.offer_document(self.tracker))
+            sync_engine.offer_document(self.tracker)
+            counts.append((sync_engine.apply_pending(self.tracker) or {}).get('offered', 0))
 
         threads = [_t.Thread(target=offer) for _ in range(2)]
         for t in threads:
@@ -1384,7 +1402,7 @@ class TestOfferingIsDoneOnce(EngineTestCase):
             t.join(10)
 
         from tt.sync_apply import seed_operations
-        expected = len(seed_operations(self.tracker.data))
+        expected = len(seed_operations(self.tracker.data, only_new=True))
         self.assertEqual(sorted(counts), [0, expected], str(counts))
         self.assertEqual(len(self.outbox.pending()), expected,
                          "the document was queued twice over")
@@ -1481,7 +1499,7 @@ class TestWhenTheDiskItselfMisbehaves(EngineTestCase):
             def pending(self):
                 return []
 
-            def extend(self, operations, allow_overflow=False):
+            def extend(self, operations, allow_overflow=False, replacing=()):
                 raise OSError("disk full")
 
             def append(self, op, **fields):
@@ -1491,7 +1509,9 @@ class TestWhenTheDiskItselfMisbehaves(EngineTestCase):
         self.tracker.data['projects'] = [{'uid': P1, 'main_project_name': 'P',
                                           'status': 'open', 'last_started': None,
                                           'tasks': []}]
-        self.assertEqual(sync_engine.offer_document(self.tracker), 0)
+        self.tracker._save_data()
+        with self.assertRaises(OSError):
+            self.join(self.tracker)
         self.assertFalse(sync_engine.read_state()['seeded'],
                          "it recorded the document as offered when it was not")
 
@@ -1596,8 +1616,13 @@ class TestTheCursorAndTheLogComingApart(EngineTestCase):
 
         self.assertFalse(sync_engine.read_state()['seeded'],
                          "the new log is never told what this machine holds")
+        self.empty_the_queue()
         sync_engine.offer_document(self.tracker)
-        self.assertTrue(self.outbox.pending())
+        sync_engine.run_cycle(self.outbox)
+        sync_engine.apply_pending(self.tracker)
+        sync_engine.run_cycle(self.outbox)
+        self.assertIn('Mine', [op['f'].get('name') for op in self.server.log
+                               if op['op'] == 'project.create'])
 
     def test_signing_in_to_a_different_account_starts_over(self):
         sync_engine.run_cycle(self.outbox)
@@ -1626,29 +1651,42 @@ class TestTheCursorAndTheLogComingApart(EngineTestCase):
         # Yesterday's file: it predates that operation.
         self.tracker.data['_sync_seq'] = 0
         self.tracker.data['projects'] = []
+        self.tracker._save_data()
 
-        given_up = sync_engine.align_cursor(self.tracker)
-
-        self.assertEqual(given_up, 1)
-        self.assertEqual(sync_engine.read_state()['base_seq'], 0)
+        self.assertTrue(sync_engine.align_cursor(self.tracker))
+        self.assertEqual(sync_engine.read_state()['join']['got'], 0)
 
         sync_engine.run_cycle(self.outbox)
         sync_engine.apply_pending(self.tracker)
         self.assertIsNotNone(self.tracker._get_project('Remote'),
                              "what the restored copy was missing never came back")
 
-    def test_a_cursor_ahead_of_the_document_is_the_only_one_that_moves(self):
-        """Going forward over a gap cannot be undone, so it never happens."""
+    def test_a_document_saved_just_before_the_state_was_not_is_no_other_one(self):
+        """What it holds is still in the inbox, and is applied once more."""
         sync_engine.write_state({'base_seq': 2})
+        sync_engine._append_inbox({'base_seq': 9, 'ops': []})
         self.tracker.data['_sync_seq'] = 9
-        self.assertEqual(sync_engine.align_cursor(self.tracker), 0)
+        self.assertFalse(sync_engine.align_cursor(self.tracker))
         self.assertEqual(sync_engine.read_state()['base_seq'], 2)
 
-    def test_a_document_that_carries_no_mark_is_left_alone(self):
+    def test_a_document_further_on_than_the_log_belongs_to_another(self):
+        """Of an account from before, put back after a new one was created."""
+        sync_engine.write_state({'base_seq': 2})
+        self.tracker.data['_sync_seq'] = 9
+        self.assertFalse(sync_engine.align_cursor(self.tracker), "not asked yet")
+        ahead = sync_engine.read_state()['ahead']
+        sync_engine.write_state({'ahead': dict(ahead, head=9)})
+        self.assertFalse(sync_engine.align_cursor(self.tracker), "there is more to fetch")
+        sync_engine.write_state({'ahead': dict(ahead, head=3)})
+        self.assertTrue(sync_engine.align_cursor(self.tracker))
+        self.assertEqual(sync_engine.read_state()['base_seq'], 2)
+
+    def test_a_document_that_carries_no_mark_is_not_the_one_we_left(self):
+        """It comes from a computer that does not synchronise (issue #720)."""
         sync_engine.write_state({'base_seq': 4})
         self.tracker.data.pop('_sync_seq', None)
-        self.assertEqual(sync_engine.align_cursor(self.tracker), 0)
-        self.assertEqual(sync_engine.read_state()['base_seq'], 4)
+        self.assertTrue(sync_engine.align_cursor(self.tracker))
+        self.assertEqual(sync_engine.read_state()['join']['why'], 'older_file')
 
 
 class TestSwitchingItOffAndOnAgain(EngineTestCase):
@@ -1660,7 +1698,7 @@ class TestSwitchingItOffAndOnAgain(EngineTestCase):
 
     def test_the_gap_is_remembered(self):
         sync_engine.ensure_started({'sync': {'enabled': True}})
-        sync_engine.write_state({'seeded': True})
+        sync_engine.write_state({'seeded': True, 'joined': True})
 
         sync_engine.ensure_started({'sync': {'enabled': False}})
         self.assertTrue(sync_engine.read_state()['seeded'],
@@ -1671,7 +1709,7 @@ class TestSwitchingItOffAndOnAgain(EngineTestCase):
                          "the changes made while it was off reach nobody")
 
     def test_staying_on_does_not_keep_re_offering(self):
-        sync_engine.write_state({'seeded': True})
+        sync_engine.write_state({'seeded': True, 'joined': True})
         for _ in range(3):
             sync_engine.ensure_started({'sync': {'enabled': True}})
         self.assertTrue(sync_engine.read_state()['seeded'])
@@ -1717,7 +1755,7 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
     def synchronised(self):
         """The first installation, running and with its document offered."""
         self.redraw(self.first, ON)
-        sync_engine.write_state({'seeded': True})
+        sync_engine.write_state({'seeded': True, 'joined': True})
 
     def test_one_that_is_off_does_not_touch_the_state(self):
         self.synchronised()
@@ -1746,7 +1784,7 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
         self.redraw(self.second, ON)
         self.assertFalse(sync_engine.read_state()['seeded'])
 
-        sync_engine.write_state({'seeded': True})
+        sync_engine.write_state({'seeded': True, 'joined': True})
         self.redraw(self.first, ON)
         self.redraw(self.second, ON)
         self.assertTrue(sync_engine.read_state()['seeded'], "once is enough")
@@ -1785,7 +1823,7 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
         self.assertFalse(state['was_off'])
 
     def test_updating_alone_does_not_offer_again(self):
-        sync_engine.write_state({'seeded': True})
+        sync_engine.write_state({'seeded': True, 'joined': True})
         self.redraw(self.first, ON)
         self.assertTrue(sync_engine.read_state()['seeded'])
 
@@ -1913,7 +1951,7 @@ class TestSeveralInstallationsOnOneMachine(EngineTestCase):
                 self.redraw(self.first, ON)
                 self.assertFalse(sync_engine.read_state()['seeded'])
 
-                sync_engine.write_state({'seeded': True})
+                sync_engine.write_state({'seeded': True, 'joined': True})
                 self.redraw(self.first, ON)
                 self.assertTrue(sync_engine.read_state()['seeded'], "once is enough")
 
@@ -1937,7 +1975,11 @@ with open('config.json', encoding='utf-8') as f:
 tracker = TimeTracker()
 for name in sys.argv[2:]:
     tracker.add_main_project(name)
+sync_client.pull = lambda since: {'ok': True, 'head': 0, 'ops': [], 'more': False}
 sync_engine.bring_up_to_date(tracker, config)
+if sync_engine.read_state()['join']:
+    sync_engine.run_cycle()
+    sync_engine.bring_up_to_date(tracker, config)
 '''
 
     def setUp(self):
@@ -2553,8 +2595,12 @@ class TestOneSequenceForEveryEntryPoint(unittest.TestCase):
             os.remove(self.DATA)
             if os.path.exists(self.DATA + ".lock"):
                 os.remove(self.DATA + ".lock")
+        sync_engine.write_state({'seeded': True, 'joined': True})
         self.outbox = Outbox()
         self.tracker = TimeTracker(file_path=self.DATA, op_outbox=self.outbox)
+        with self.tracker.exclusive():
+            self.tracker.data['_sync_seq'] = 0          # as joining leaves it
+            self.tracker._save_data()
         self.config = {'sync': {'enabled': True, 'base_url': 'https://x/',
                                 'interval_minutes': 5}}
 

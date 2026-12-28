@@ -85,9 +85,20 @@ class Machine:
             summary = sync_engine.apply_pending(self.tracker)
             return outcome, summary
 
-    def offer(self):
+    def join(self):
+        """
+        What a first sign-in does: read the log, then offer what is not in it.
+
+        :return: How many operations were offered.
+        """
         with self:
-            return sync_engine.offer_document(self.tracker)
+            sync_engine.offer_document(self.tracker)
+            while sync_engine.read_state()['join']:
+                outcome = sync_engine.run_cycle(self.tracker.op_outbox)
+                summary = sync_engine.apply_pending(self.tracker)
+                if not outcome.get('ok'):
+                    sys.exit("%s could not join: %s" % (self.name, outcome))
+            return summary['offered'] if summary else 0
 
     def state(self):
         with self:
@@ -157,10 +168,11 @@ def run(user, password, root):
     a.tracker.start_work("Website", "Relaunch")
     a.tracker.stop_work()
 
-    offered = a.offer()
-    check("the existing document was offered", offered >= 4, "queued %s" % offered)
+    offered = a.join()
+    # A project, a task and a time entry, each described once.
+    check("the existing document was offered", offered == 3, "queued %s" % offered)
     a.sync()
-    b.sync()
+    b.join()
 
     check("the second machine has the project", task_of(b, "Relaunch") is not None)
     check("with the priority that was set", task_of(b, "Relaunch") and
@@ -268,7 +280,7 @@ def run(user, password, root):
     third = Machine('machine-c', root)
     result = third.sign_in(user, password)
     check("a third machine can join", result.get('ok'), str(result))
-    third.sync()
+    third.join()
     while third.state()['base_seq'] < a.state()['base_seq']:
         outcome, _ = third.sync()
         if not outcome.get('ok'):

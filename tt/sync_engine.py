@@ -39,17 +39,21 @@ waiting.
 """
 
 import contextlib
+import copy
 import json
 import os
+import shutil
 import threading
 import time
+import uuid
 from datetime import datetime
 
 from tt import sync_client
 from tt.filelock import locked, LockTimeout
 from tt import sync_log
 from tt import sync_crypto, sync_secret
-from tt.sync_apply import Report, adopt_snapshot, reconcile, seed_operations
+from tt.sync_apply import (Report, adopt_snapshot, join_server, reconcile,
+                           seed_operations, server_document)
 from tt.sync_outbox import Outbox
 
 # How long between cycles when everything is working. The user asked for
@@ -392,13 +396,35 @@ def staged_snapshot_path():
 
 _DEFAULT_STATE = {
     'base_seq': 0,        # the last sequence number applied to data.json
-    'seeded': False,      # whether this machine has offered its document
+    'seeded': False,      # whether this machine has joined the log
+    # Set while it is joining: how far the log has been fetched. None
+    # otherwise. See _start_join().
+    'join': None,
+    # Objects two machines created at the same time, for which the other's
+    # values were taken here, as long as this machine's are still queued. See
+    # _created_by_another_first().
+    'settled': [],
+    # A document that is further on than anything fetched: {'at': its position,
+    # 'head': how far the log had got when next asked}. See align_cursor().
+    'ahead': None,
+    # What joining replaced here, until the user has seen it: a list of
+    # {'count': entries, 'copy': where data.json from before is}.
+    'replaced': [],
     'last_ok': None,      # epoch seconds of the last successful cycle
     'last_error': None,   # the code from the last failure, or None
     'failures': 0,        # consecutive failures, for the backoff
     'next_attempt': 0,    # epoch seconds before which not to try again
     'server_head': 0,     # how far the log had got when last asked
     'account': None,      # whose log base_seq is measured against
+    'server': None,       # and at which address
+    # {data file: the position last written into it}. Two installations can
+    # share this directory and keep a document each: base_seq moves on with
+    # whichever applies something, and only this tells the other's document,
+    # which is merely behind, from an older copy put in its place.
+    'marks': {},
+    # Whether this machine has joined by the rules of issue #720. Before them
+    # it queued its whole document, old values and all - see _start_join().
+    'joined': False,
     # Synchronisation was switched off since the last offer - as versions
     # before issue #657 noted it, for every installation on this machine at
     # once. Still read, no longer set: see _note_switch().
@@ -425,6 +451,9 @@ _DEFAULT_STATE = {
     # replayed or reordered operation recognisable - see
     # _check_device_sequence() for what that does and does not cover.
     'device_lc': {},
+    # The position in the log those counters were taken at. None when unknown,
+    # after a version that did not note it.
+    'device_lc_at': None,
     # The address the settings ask for, recorded by ensure_started. Kept here
     # rather than read from config.json because this half of the module never
     # opens that file - and because every process that runs a cycle has to
@@ -455,6 +484,8 @@ def write_state(changes, required=False):
     outcome of a cycle, the drawing thread owns how far the document has been
     brought. A blind overwrite would lose one or the other.
 
+    :param changes: A dict, or a function that is given the stored state and
+                    returns one - for a value that depends on the one stored.
     :param required: Raise instead of shrugging when the write fails. Most of
                      what is kept here is a convenience - when the last cycle
                      ran, what went wrong - and losing it costs nothing. The
@@ -469,7 +500,7 @@ def write_state(changes, required=False):
     try:
         with locked(_state_lock_path()):
             state = read_state()
-            state.update(changes)
+            state.update(changes(state) if callable(changes) else changes)
             tmp = state_path() + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(state, f, indent=2)
@@ -543,14 +574,13 @@ def _write_switches(switches):
 
 def _note_switch(on):
     """
-    Remembers how this installation's switch stands, and has the document
-    offered again when it has gone from off to on.
+    Remembers how this installation's switch stands, and has the machine join
+    again when it has gone from off to on.
 
-    While the feature is off nothing is recorded - that is what off means - so
+    While the feature is off nothing is queued - that is what off means - so
     the changes made in between exist nowhere but this machine. Switching it
-    back on has to make the machine describe itself again, or those changes
-    are silently absent from the other one for ever, and the other machine's
-    version of the same objects quietly wins.
+    back on has to make the machine compare itself with the server again, or
+    those changes are silently absent from the other one for ever.
 
     Only this installation's own switch counts. This used to be one mark in
     the state file, set by any interface drawn with synchronisation off:
@@ -601,6 +631,14 @@ def _note_switch(on):
         sync_log.log('switched', on=on, offer=offer)
     except (OSError, LockTimeout):
         pass
+
+
+def _was_switched_on():
+    """Whether this installation's switch was on when last seen."""
+    try:
+        return (_read_switches() or {}).get(_installation()) is True
+    except OSError:
+        return False
 
 
 def failure_on_record():
@@ -675,15 +713,29 @@ def inbox_waiting():
     apply_pending() would find, not merely a file that is not empty - a line
     that cannot be read is skipped there, and would otherwise ask for a
     redraw every five seconds for ever.
+
+    While this machine is joining, what has been fetched so far is of no use
+    until the last of it is there.
     """
-    return bool(_read_inbox_unlocked())
+    join = read_state().get('join')
+    if join:
+        return _join_is_ready(join)
+    return any(not record.get('join') for record in _read_inbox_unlocked())
 
 
 def _append_inbox(record):
     os.makedirs(sync_client.config_dir(), exist_ok=True)
     with locked(_inbox_lock_path()):
-        with open(inbox_path(), 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False) + '\n')
+        # On a line of its own even after one that was cut off half way, by a
+        # full disk or a crash: added to it, this record could not be read
+        # either.
+        with open(inbox_path(), 'ab+') as f:
+            torn = False
+            if f.seek(0, os.SEEK_END):
+                f.seek(-1, os.SEEK_END)
+                torn = f.read(1) != b'\n'
+            f.write((('\n' if torn else '') + json.dumps(record, ensure_ascii=False)
+                     + '\n').encode('utf-8'))
         try:
             os.chmod(inbox_path(), 0o600)
         except OSError:
@@ -823,37 +875,34 @@ def _log_is_not_the_one_we_know(state, head):
     for ever while sending and receiving nothing at all.
 
     The credential belongs to somebody else. Signing in to a second account
-    leaves a cursor measured against the first one's log. The reset below does
-    not make the two documents one, and it is not even symmetrical: this
-    machine's whole data.json goes to the second account without asking
-    (offer_document), but of the second account's log only what lies above the
-    old cursor comes here - nothing at all if that log is shorter - because
-    what is filed after the reset is still the reply to a push that asked from
-    the old cursor. Only an account that already has a snapshot arrives whole.
-    The same goes for an account that was deleted and re-created. End-to-end
+    leaves a cursor measured against the first one's log. This machine then
+    joins the second account like any other: it fetches everything that
+    account holds, and offers it everything it does not know (_start_join()).
+    That is right for an account that was deleted and re-created. For somebody
+    else's it puts two people's data together, without asking. End-to-end
     encryption only delays it: the key belongs to the first account, so the
     cycle stops with e2ee_stale, but the app answers that by asking for the
-    passphrase again, and from then on the document goes over sealed. Wrong
-    for somebody else's account and not dependable for one's own: one
-    installation is one account's.
+    passphrase again. One installation is one account's.
 
     Both are rare, and both are indistinguishable from working correctly from
     the outside, which is exactly why they are worth detecting rather than
     leaving to be noticed months later.
     """
-    if head < int(state.get('base_seq', 0)):
+    return head < int(state.get('base_seq', 0)) or _signed_in_to_another(state)
+
+
+def _signed_in_to_another(state):
+    """
+    Whether the account signed in to is not the one the cursor belongs to: a
+    different name, or the same name at a different address.
+    """
+    server, account = _signed_in_as()
+    if not account or state.get('account') is None:
+        return False
+    if account != state['account']:
         return True
-    account = _current_account()
-    known = state.get('account')
-    return bool(account) and known is not None and account != known
-
-
-def _drop_inbox_for_reset():
-    """Fetched operations numbered against a log that is no longer there."""
-    try:
-        clear_inbox()
-    except (OSError, LockTimeout):
-        pass
+    known = state.get('server')
+    return bool(known and server) and not sync_client.same_server(known, server)
 
 
 def _nothing_to_do(state, since, outbox, looked_as=None):
@@ -916,6 +965,8 @@ def _nothing_to_do(state, since, outbox, looked_as=None):
         'next_attempt': 0,
         'server_head': head,
         'account': _current_account(),
+        'server': _signed_in_as()[0],
+        'ahead': state.get('ahead') and dict(state['ahead'], head=head),
     })
     # Still offered. A document the drawing thread staged is only ever sent
     # by a cycle that reached head, and a machine with nothing to do is
@@ -1148,6 +1199,20 @@ def _run_cycle_locked(outbox):
     if key is not None:
         _note_where_sealing_began(state)
 
+    # Nothing is sent by a machine that has not read what the server holds:
+    # it could not tell which of its values are newer and which are only old.
+    if not state.get('join'):
+        if not state.get('seeded'):
+            state = _start_join('first')
+        elif _signed_in_to_another(state):
+            state = _start_join('another_log')
+        elif not state.get('joined') and outbox.offered_lcs():
+            # A version before issue #720 queued the whole document and did
+            # not get round to sending it.
+            state = _start_join('older_offer')
+    if state.get('join'):
+        return _fetch_for_join(state, key, account)
+
     since = _since(state)
 
     # Only the front of the queue: no exchange carries more than this, and a
@@ -1205,29 +1270,20 @@ def _run_cycle_locked(outbox):
         return _record_failure(result.get('error') or 'unreachable')
 
     if _log_is_not_the_one_we_know(state, int(result.get('head', 0))):
-        # Start again from zero against this log - for the cursor and the
-        # counters. Everything below depends on `since` pointing into the same
-        # log the server is answering from, and it no longer does. What is
-        # filed below is still this push's reply, though, which was asked for
-        # from the old `since`, so operations at or below it are not fetched
-        # (see _log_is_not_the_one_we_know).
+        # Start again from zero against this log. Everything below depends on
+        # `since` pointing into the same log the server is answering from, and
+        # it no longer does. This push's reply was asked for from there as
+        # well, so it is not filed: the log is read from its beginning, as by
+        # a machine that has never seen it. What was sent just now is in it
+        # and comes back that way; until then it stays queued.
         sync_log.log('reset', was=int(state.get('base_seq', 0)),
                      head=int(result.get('head', 0)),
                      why='head_behind_cursor' if int(result.get('head', 0)) <
                          int(state.get('base_seq', 0)) else 'different_account')
-        # The counters go with it. They describe positions in a log this is
-        # no longer reading, and carried over they would meet the same numbers
-        # again from the start and call every one of them a replay.
-        # So does the mark of how far this machine looked, and a document
-        # staged for the old log. Not 'snapshot_seq' and 'sealed_from': reset,
-        # they would have offer_snapshot() publish this machine's document at
-        # once, and it does not hold what the new log begins with (see above).
-        state = write_state({'base_seq': 0, 'seeded': False,
-                             'device_lc': {}, 'plain_to': None,
-                             'account': _current_account()})
-        _discard_staged_snapshot()
-        _drop_inbox_for_reset()
-        since = 0
+        # What is known of the old log goes with it - see _start_join().
+        _start_join('another_log')
+        return {'ok': True, 'sent': len(batch), 'received': 0,
+                'progressed': True, 'more': True}
 
     dups = [int(x) for x in (result.get('dups') or [])]
     seq_of = {int(lc): int(seq) for lc, seq in (result.get('assigned') or [])}
@@ -1337,7 +1393,7 @@ def _run_cycle_locked(outbox):
         # they had seen operations that are about to arrive again - and the
         # next cycle would report its own retry as a replay.
         if counters is not None:
-            write_state({'device_lc': counters})
+            write_state({'device_lc': counters, 'device_lc_at': reached})
         sync_log.log('filed', reached=reached, ops=len(incoming),
                      complete=complete)
 
@@ -1363,8 +1419,11 @@ def _run_cycle_locked(outbox):
         'failures': 0,
         'next_attempt': 0,
         'server_head': max(head, reached),
-        'account': _current_account(),
+        'account': who[1],
+        'server': who[0],
     }
+    if state.get('ahead'):
+        outcome['ahead'] = dict(state['ahead'], head=max(head, reached))
     looked, snapshot = _plain_so_far(state, who)
     came_through = {int(op.get('s', 0)) for op in incoming}
     if (never_encrypted and _signed_in_as() == who
@@ -1415,10 +1474,13 @@ def _wire(op):
 # the server belongs to the worker, and a file passes it across.
 # ---------------------------------------------------------------------------
 
-def _take_server_snapshot(since):
+def _take_server_snapshot(since, about=None, join=None):
     """
-    Fetches the server's snapshot and files it for the drawing thread.
+    Fetches the server's snapshot and files it for the drawing thread, in
+    place of whatever was waiting there.
 
+    :param about: A dict to be told in whether the document was 'sealed'.
+    :param join: The mark of the join it is fetched for, if it is for one.
     :return: The sequence number it covers, 0 when there is nothing usable to
              take, or None when it could not be fetched - which is a failure
              worth backing off on, because without it nothing else this cycle
@@ -1447,6 +1509,8 @@ def _take_server_snapshot(since):
     # truth this machine has, and anything found wrong with it afterwards
     # costs the queue that was already fetched.
     sealing, key, account = _sealing()
+    if about is not None:
+        about['sealed'] = sync_crypto.is_sealed_document(document)
     if sync_crypto.is_sealed_document(document):
         if key is None:
             raise _SealedButUnreadable('e2ee_sealed_but_off')
@@ -1479,7 +1543,10 @@ def _take_server_snapshot(since):
         # joining the back of it. Nothing above the point can be in there:
         # this machine would not have been sent any.
         clear_inbox()
-        _append_inbox({'base_seq': seq, 'snapshot': document, 'ops': []})
+        record = {'base_seq': seq, 'snapshot': document, 'ops': []}
+        if join:
+            record.update(join=join, since=0)
+        _append_inbox(record)
     except (OSError, LockTimeout):
         return None
 
@@ -1537,7 +1604,7 @@ def change_passphrase(tracker, config, passphrase):
     head = int(at.get('server_head') or 0)
     if head <= 0 or int(at.get('base_seq') or 0) != head:
         return {'ok': False, 'error': 'not_caught_up'}
-    if read_inbox():
+    if read_inbox() or at.get('join') or not at.get('seeded'):
         return {'ok': False, 'error': 'not_caught_up'}
     try:
         if tracker.op_outbox is None or tracker.op_outbox.has_pending():
@@ -1748,6 +1815,11 @@ def apply_pending(tracker):
                      the caller must not simply swallow it.
     :return: A summary dict, or None when there was nothing to do.
     """
+    join = read_state().get('join')
+    if join:
+        if not _join_is_ready(join) or _kept_for(join, tracker):
+            return None
+        return _apply_join(tracker)
     if not read_inbox():
         return None
 
@@ -1755,8 +1827,15 @@ def apply_pending(tracker):
 
     try:
         with taken_inbox() as records:
+            state = read_state()
+            if state.get('join'):
+                raise _NotNow       # began since it was asked above
+            # What was fetched for a join that is finished is in the document
+            # already. The whole log a second time is not harmless: hours moved
+            # out of a task that was deleted later would be dropped with it.
+            records = [record for record in records if not record.get('join')]
             if not records:
-                return None
+                return None         # and what was left over goes
 
             # Every record at once, in one pass. They are one stream of
             # operations that happens to have arrived in instalments, and
@@ -1766,9 +1845,12 @@ def apply_pending(tracker):
             # per record along with it.
             incoming = [op for record in records for op in (record.get('ops') or [])]
             reached = max([int(record.get('base_seq', 0)) for record in records]
-                          + [int(read_state().get('base_seq', 0))])
+                          + [int(state.get('base_seq', 0))])
 
-            local, settled = _split_placed(outbox.pending(), incoming)
+            queued = outbox.pending()
+            local, settled = _split_placed(queued, incoming)
+            contested = (_created_by_another_first(queued, incoming)
+                         - set(state.get('settled') or ()))
 
             # A snapshot goes in first, and in a pass of its own. It stands
             # for everything up to its own sequence number, so applying it
@@ -1785,11 +1867,14 @@ def apply_pending(tracker):
             # the order every writing method takes them in too: nothing anywhere
             # takes them the other way round, so they cannot deadlock.
             with tracker.exclusive():
+                if int(tracker.data.get('_sync_seq') or 0) > reached:
+                    raise _NotNow       # see align_cursor()
                 report = Report()
                 for record in sorted(records, key=lambda r: int(r.get('base_seq', 0))):
                     if record.get('snapshot'):
                         report.absorb(adopt_snapshot(tracker.data, record['snapshot']))
-                report.absorb(reconcile(tracker.data, incoming, local))
+                report.absorb(reconcile(tracker.data, incoming, local,
+                                        contested=contested))
 
                 # A session this machine had left running was ended because work
                 # began elsewhere. That was worked out here, from the order alone,
@@ -1800,6 +1885,16 @@ def apply_pending(tracker):
                 # it, and no way to pass it on.
                 for entry_uid, end in report.auto_closed:
                     tracker._emit('entry.close', uid=entry_uid, end=end)
+                for entry_uid in report.kept_ends:
+                    entry = tracker._find_entry(entry_uid)
+                    if entry and entry.get('end_time'):
+                        tracker._emit('entry.close', uid=entry_uid, end=entry['end_time'])
+                if '_not_sent' in tracker.data:
+                    for op in incoming:
+                        tracker.forget_not_sent(op.get('op') or '', op)
+                    for record in records:
+                        for op in seed_operations(record.get('snapshot') or {}):
+                            tracker.forget_not_sent(op['op'], op)
 
                 # Stamped into the document as well as into the state file. The
                 # two travel differently: restoring data.json from a backup takes
@@ -1808,10 +1903,15 @@ def apply_pending(tracker):
                 # missing. align_cursor() below reads this back.
                 tracker.data['_sync_seq'] = reached
                 tracker._save_data()
-                write_state({'base_seq': reached}, required=True)
+                creating = {op.get('uid') for op in local if op.get('op') in _CREATING}
+                write_state(lambda state: {
+                    'base_seq': reached,
+                    'settled': [uid for uid in {*(state.get('settled') or ()), *contested}
+                                if uid in creating],
+                    'marks': _marked(state, tracker, reached)}, required=True)
                 if settled:
                     outbox.drop(settled)
-    except LockTimeout:
+    except (LockTimeout, _NotNow):
         return None
 
     sync_log.log('applied', ops=report.applied, ignored=report.ignored,
@@ -1821,6 +1921,64 @@ def apply_pending(tracker):
         sync_log.log('auto_closed', entry=entry_uid)
     return {'applied': report.applied, 'discarded_time': report.discarded_time,
             'auto_closed': len(report.auto_closed), 'base_seq': reached}
+
+
+_CREATING = ('project.create', 'task.create', 'entry.add')
+
+
+def _created_by_another_first(queued, incoming):
+    """
+    What this machine created, or is about to, and another one before it.
+
+    Every object gets a number of its own that no other machine hands out, so
+    this only happens to documents offered: two copies of one, on their way to
+    the server at the same time.
+
+    A third may follow with the same objects, and is not the first any more.
+    The state's 'settled' is for that.
+    """
+    ours = {op.get('uid') for op in queued if op.get('op') in _CREATING}
+    first = {}
+    try:
+        mine = sync_client.device_identity()['device_uid']
+    except Exception:
+        return set()
+    for op in sorted(incoming, key=lambda o: int(o.get('s', 0))):
+        if op.get('op') in _CREATING:
+            # The reply to a push has this machine's own without a device.
+            own = op.get('dev') in (None, mine)
+            first.setdefault(op.get('uid'), own)
+            if own:
+                ours.add(op.get('uid'))
+    return {uid for uid, own in first.items() if not own and uid in ours}
+
+
+def _document_name(tracker):
+    return os.path.normcase(os.path.realpath(tracker.file_path))
+
+
+def _marked(state, tracker, reached):
+    """The state's 'marks' with this document's position, the oldest dropped."""
+    here = _document_name(tracker)
+    marks = {path: at for path, at in (state.get('marks') or {}).items() if path != here}
+    marks[here] = reached
+    return dict(list(marks.items())[-20:])
+
+
+def _note_position(tracker):
+    """
+    Records a document that is in step and not on record yet: one an older
+    version kept, or of a second installation that has applied nothing itself.
+    """
+    state = read_state()
+    here, position = _document_name(tracker), tracker.data.get('_sync_seq')
+    noted = tracker.data.get('_while_off')
+    if isinstance(noted, dict) and noted.get('at') != position:
+        return      # notes an older version left behind; see _apply_join()
+    if (state.get('seeded') and not state.get('join') and position is not None
+            and int(position) == int(state.get('base_seq', 0))
+            and here not in (state.get('marks') or {})):
+        write_state(lambda state: {'marks': _marked(state, tracker, int(position))})
 
 
 def _split_placed(queued, incoming):
@@ -1865,7 +2023,8 @@ def _split_placed(queued, incoming):
 
 def align_cursor(tracker):
     """
-    Brings the cursor back to what the document on disk actually contains.
+    Notices a data.json that is older than what was already applied to it, and
+    has this machine join again.
 
     Call this on the drawing thread, before applying anything.
 
@@ -1876,72 +2035,547 @@ def align_cursor(tracker):
     is never fetched again, and the restored copy silently stays missing
     whatever it was missing. The interface reports a healthy sync throughout.
 
-    So the document carries its own mark, and the lower of the two wins. Going
-    back over ground already covered costs nothing - applying an operation
-    twice is harmless by design - while going forward over a gap cannot be
-    undone.
+    So the document carries its own mark. One that is behind, or carries none
+    because the file comes from somewhere without synchronisation, no longer
+    is what this machine described to the server. Going back to its mark and
+    fetching from there was not enough (issue #720): the reply to a push
+    leaves out this machine's own changes, so those were lost here; whatever
+    only the file has was never sent; and a machine with encryption on took
+    the operations it was given again for a replay, and stopped.
 
-    :return: The number of sequence positions given up, for the caller to log.
+    One that is further on than anything fetched here is either from an
+    account of before, whose log had got further, or another machine has just
+    applied something to the same file on a shared drive. Then the server's
+    log reaches that far too. So it is asked first, and until it has answered
+    nothing is applied - see apply_pending().
+
+    :return: Whether joining has begun just now.
     """
-    stamped = tracker.data.get('_sync_seq')
-    if stamped is None:
-        return 0
+    def behind():
+        state = read_state()
+        if state.get('join') or not state.get('seeded'):
+            return False
+        if state.get('last_error') == 'e2ee_out_of_order':
+            # Counters from further on than where this machine reads from call
+            # everything in between a replay. A version before issue #720 left
+            # it like that after an older file was put back.
+            at = state.get('device_lc_at')
+            if at is None or int(at) > _since(state):
+                return True
+        # Joining always leaves a mark. A machine that joined with an older
+        # version and has applied nothing since has none either; it joins once
+        # more, which changes nothing.
+        stamped = tracker.data.get('_sync_seq')
+        if stamped is None or int(stamped) < int(state.get('base_seq', 0)):
+            return True
+        if int(stamped) == int(state.get('base_seq', 0)) or int(stamped) <= _since(state):
+            return False
+        ahead = state.get('ahead') or {}
+        if ahead.get('at') != stamped:
+            write_state({'ahead': {'at': stamped}})
+            nudge()
+            return False
+        return ahead.get('head') is not None and int(ahead['head']) < int(stamped)
+
+    if not behind():
+        _note_position(tracker)
+        return False
+    # Asked again of the file as it is now, with every other writer kept out.
+    # Another process may have applied something between this one reading the
+    # document and reading the state, and that is no older file.
+    with tracker.exclusive():
+        if not behind():
+            return False
+        _start_join('older_file', _document_name(tracker))
+    nudge()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Joining: reading the server's log from its beginning, and only then sending.
+#
+# A document that was not kept in step with the server - at the first sign-in,
+# restored from an older copy, after synchronisation had been switched off -
+# holds values nobody can date. This app used to send all of them at once. The
+# server puts what it is sent last, so every old value replaced the newer one
+# on every machine (issue #720).
+#
+# So the worker fetches the whole log first and sends nothing meanwhile. The
+# drawing thread then sees both sides: what the server knows is taken from
+# there, and what it does not know is offered. The rules are join_server()'s
+# in tt/sync_apply.py.
+# ---------------------------------------------------------------------------
+
+class _NotNow(Exception):
+    """Leaves the inbox as it is: what is in it is not for this caller."""
+
+
+def _start_join(why, document=None):
+    """
+    Marks this machine as joining. The worker does the fetching.
+
+    :param document: Which one asked for it, if one did - see _kept_for().
+    :return: The state.
+    """
     state = read_state()
-    behind = int(state.get('base_seq', 0)) - int(stamped)
-    if behind <= 0:
-        return 0
-    write_state({'base_seq': int(stamped)})
-    sync_log.log('cursor.rewound', to=int(stamped), gave_up=behind,
-                 why='data.json is older than the recorded position')
-    return behind
+    changes = {}
+    if why == 'another_log':
+        # Nothing known of the old log means anything in this one: not the
+        # cursor, not how far this machine looked, and the counters would meet
+        # the same numbers again from the start and call every one a replay.
+        # What is known of the snapshot and of the sealing is replaced once it
+        # has joined.
+        changes.update({'base_seq': 0, 'seeded': False, 'marks': {},
+                        'device_lc': {}, 'device_lc_at': None, 'plain_to': None,
+                        'server': _signed_in_as()[0], 'account': _signed_in_as()[1]})
+    join = {
+        'why': why,
+        'for': document,
+        'id': uuid.uuid4().hex,     # marks what is fetched for it in the inbox
+        'began': datetime.now().strftime('%Y%m%d-%H%M%S'),
+    }
+    join.update(_from_the_beginning(state, another_log=why == 'another_log'))
+    # A document staged as a snapshot is one this machine no longer vouches
+    # for.
+    _discard_staged_snapshot()
+    sync_log.log('join.began', why=why)
+    changes['join'] = join
+    if state.get('last_error') == 'e2ee_out_of_order':
+        # Reading everything afresh is the way out of that, so do not wait.
+        changes.update({'last_error': None, 'failures': 0, 'next_attempt': 0})
+    return write_state(changes, required=True)
+
+
+def _from_the_beginning(state, another_log=False):
+    """
+    The part of a join's state that says how far it has got: nowhere yet.
+
+    :param another_log: The log is known not to be the one read before.
+    """
+    same = (not another_log and state.get('account') is not None
+            and _signed_in_as()[1] is not None and not _signed_in_to_another(state))
+    counted = same and state.get('device_lc_at') is not None
+    return {
+        'who': list(_signed_in_as()),
+        'got': 0,           # how far the log has been fetched
+        'done': False,      # and whether that was all of it
+        'snapshot': 0,      # the point the snapshot in it covers
+        'readable': 0,      # the last position that is not sealed
+        'lc': {},           # each device's counter, as in 'device_lc'
+        # What was already known of the same log. The position tells whether
+        # the notes in a document are about this one; the counters still hold
+        # for whatever lies beyond the point they were taken at.
+        'base_seq': int(state.get('base_seq', 0)) if same else None,
+        'floor': (state.get('device_lc') or {}) if counted else {},
+        'floor_at': int(state['device_lc_at']) if counted else 0,
+    }
+
+
+def _join_is_ready(join):
+    """Whether everything is fetched, from the account signed in to now."""
+    return bool(join.get('done')) and join.get('who') == list(_signed_in_as())
+
+
+def _fetch_for_join(state, key, account):
+    """
+    One cycle of a machine that is joining: fetches, and sends nothing.
+
+    With pull, which unlike the reply to a push includes this machine's own
+    earlier work. How far it got is kept, so a long log or a bad connection
+    only takes more cycles.
+    """
+    join = dict(state['join'])
+    if _join_is_ready(join):
+        return {'ok': True, 'skipped': 'joining', 'sent': 0, 'received': 0}
+
+    if join.get('who') != list(_signed_in_as()):
+        join.update(_from_the_beginning(state))
+    received = 0
+    try:
+        for _page in range(MAX_PAGES_PER_CYCLE):
+            if not join['got']:
+                # Whatever is there was fetched before, for a document that
+                # was still in step, and is about to be fetched again.
+                clear_inbox()
+            fetched = sync_client.pull(join['got'])
+            sync_log.log('join.pull', since=join['got'],
+                         got=len(fetched.get('ops') or []),
+                         more=bool(fetched.get('more')),
+                         error=fetched.get('error') or '-')
+            if not fetched.get('ok'):
+                return _record_failure(fetched.get('error') or 'unreachable')
+            if list(_signed_in_as()) != join['who']:
+                # That was perhaps another account's.
+                join.update(_from_the_beginning(state))
+                write_state({'join': join}, required=True)
+                continue
+            head = int(fetched.get('head', 0))
+            if head < max(join['got'], join['base_seq'] or 0, join['floor_at']):
+                # A log only grows, so this is another one.
+                join.update(_from_the_beginning(state, another_log=True))
+                write_state({'join': join}, required=True)
+                continue
+
+            if fetched.get('needs_snapshot'):
+                about = {}
+                covers = _take_server_snapshot(join['got'], about, join['id'])
+                if not covers:
+                    return _record_failure('snapshot_unavailable')
+                # One that anybody can read is only got rid of by another,
+                # further on.
+                join.update({'got': covers, 'snapshot': covers, 'lc': {},
+                             'readable': 0 if about['sealed'] else covers + 1})
+                write_state({'join': join}, required=True)
+                continue
+
+            page = fetched.get('ops') or []
+            # Counted without encryption too: it may be switched on before
+            # what is fetched here is applied.
+            join['readable'] = max([join['readable']] + [
+                int(op.get('s', 0)) for op in page if not sync_crypto.is_sealed(op)])
+            ops = _open_incoming(page, key, account)
+            if key is not None:
+                join['lc'] = _check_device_sequence(ops, join['lc'])
+                _check_against_floor(ops, join)
+            more = bool(fetched.get('more'))
+            reached = max([int(op.get('s', 0)) for op in ops] or [join['got']])
+            if more and reached <= join['got']:
+                return _record_failure('bad_response')
+            since, join['got'] = join['got'], reached if more else max(reached, head)
+            _append_inbox({'join': join['id'], 'since': since,
+                           'base_seq': join['got'], 'ops': ops})
+            received += len(ops)
+            join['done'] = not more
+            join['ready_at'] = time.time()
+            if not more:
+                break
+            write_state({'join': join}, required=True)
+    except _SealedButUnreadable as blocked:
+        sync_log.log('e2ee.blocked', error=blocked.code, where='join')
+        return _record_failure(blocked.code)
+
+    outcome = {'join': join}
+    if join['done']:
+        outcome.update({'last_ok': int(time.time()), 'last_error': None,
+                        'failures': 0, 'next_attempt': 0,
+                        'server_head': join['got'],
+                        'server': join['who'][0], 'account': join['who'][1]})
+        if _never_encrypted_here():
+            # All of it was in hand, and none was sealed.
+            outcome['plain_to'] = _plain_mark(join['who'], join['got'], join['snapshot'])
+    write_state(outcome, required=True)
+    sync_log.log('join.fetched', got=join['got'], ops=received, done=join['done'])
+    return {'ok': True, 'sent': 0, 'received': received,
+            'progressed': True, 'more': not join['done']}
+
+
+def _check_against_floor(ops, join):
+    """
+    What _check_device_sequence() cannot see when the log is read afresh:
+    beyond the point this machine had already reached, no counter may be one
+    it had already met.
+    """
+    beyond = [op for op in ops if int(op.get('s', 0)) > int(join['floor_at'])]
+    _check_device_sequence(beyond, join['floor'])
+
+
+# How long what was fetched for one document waits for it, in seconds.
+KEPT_FOR = 60
+
+
+def _kept_for(join, tracker):
+    """
+    Whether what was fetched is waiting for another document than this one.
+
+    Two installations may share this directory. The one that is drawn more
+    often would otherwise always be first, and the other - a server that is
+    asked something now and then - would ask for the whole log each time and
+    never get to send what was changed in it. Not for long, though: nothing
+    else is synchronised meanwhile, and it may never come back.
+    """
+    return (join.get('for') not in (None, _document_name(tracker))
+            and 0 <= time.time() - float(join.get('ready_at') or 0) < KEPT_FOR)
+
+
+def _whole(records, join):
+    """
+    The records fetched for this join, or None if one is missing.
+
+    A record a full disk or a crash cut off half way is skipped by whoever
+    reads the inbox. In an ordinary cycle that is noticed, because the position
+    to ask from is read from there as well. Here what is missing would count as
+    unknown to the server, and be offered with this document's old values.
+    """
+    records = [record for record in records if record.get('join') == join.get('id')]
+    reached = 0
+    for record in records:
+        if int(record.get('since', 0)) > reached:
+            return None
+        reached = max(reached, int(record.get('base_seq', 0)))
+    return records if records and reached == int(join['got']) else None
+
+
+def _from_elsewhere(incoming, since):
+    """What other devices did after a position in the log."""
+    try:
+        mine = sync_client.device_identity()['device_uid']
+    except Exception:
+        return []
+    return [op for op in incoming
+            if op.get('dev') != mine and int(op.get('s', 0)) > since]
+
+
+def _apply_join(tracker):
+    """
+    apply_pending() for a machine that was joining: brings the document
+    together with the server's, and queues what the server does not have.
+
+    Saved twice. The queue and the document cannot be written in one step, so
+    the document goes first, still marked as not in step; only when what it
+    offers is queued as well does it get its position. Interrupted anywhere in
+    between, the whole is done again: what is queued by then is what would be
+    offered. The other order would queue the document anew on every redraw for
+    as long as data.json cannot be written.
+
+    :raises OSError: if the document or the copy of it cannot be saved.
+    """
+    outbox = tracker.op_outbox or Outbox()
+    try:
+        with taken_inbox() as records:
+            state = read_state()
+            join = state.get('join')
+            if not join or not _join_is_ready(join):
+                raise _NotNow
+            records = _whole(records, join)
+            if records is None:
+                sync_log.log('join.incomplete', got=join['got'])
+                join = dict(join, got=0, done=False, snapshot=0, readable=0, lc={})
+                write_state({'join': join}, required=True)
+                nudge()
+                return None
+            incoming = [op for record in records for op in (record.get('ops') or [])]
+            server, gone, met = server_document(
+                [record['snapshot'] for record in records if record.get('snapshot')],
+                incoming)
+            reached = int(join['got'])
+
+            with tracker.exclusive():
+                noted = tracker.data.get('_while_off')
+                if not isinstance(noted, dict):
+                    noted = None
+                position = tracker.data.get('_sync_seq')
+                mark = (state.get('marks') or {}).get(_document_name(tracker))
+                # Whether the document still is where this machine left it. In
+                # an older copy, what is noted may have been sent long ago, and
+                # changed again since.
+                tracked = (join.get('base_seq') is not None and mark is not None
+                           and position == mark)
+                # Without a mark, the notes have to name the position. An older
+                # version takes the marks out of the state, sends everything,
+                # and leaves the notes in the document.
+                in_step = tracked or (
+                    mark is None
+                    and (position is None or position == join.get('base_seq'))
+                    and (noted is None or noted.get('at') == position))
+                # What the queue did not take may be older than what came from
+                # elsewhere since. Then it gives way, but not unnoticed.
+                unsent = copy.deepcopy(tracker.data.get('_not_sent'))
+                if unsent:
+                    if int(join.get('snapshot') or 0) > int(position or 0):
+                        tracker.data.pop('_not_sent')
+                    for op in _from_elsewhere(incoming, int(position or 0)):
+                        tracker.forget_not_sent(op.get('op') or '', op)
+                overtaken = unsent != tracker.data.get('_not_sent')
+                changed = {}
+                if in_step:
+                    for notes in ((noted or {}).get('changed'),
+                                  tracker.data.get('_not_sent')):
+                        for uid, names in (notes or {}).items():
+                            changed.setdefault(uid, set()).update(names)
+                waiting, settled = _split_placed(outbox.pending(), incoming)
+                if not state.get('joined'):
+                    # What a version before issue #720 queued to offer its
+                    # document: every value in it, however old. The document
+                    # still has all of it, so it goes and says nothing. Not so
+                    # what this version offers, should it be interrupted after
+                    # that: the numbers are those of the first attempt.
+                    if join.get('old_offer') is None:
+                        join = dict(join, old_offer=max(outbox.offered_lcs(), default=0))
+                    offered = {lc for lc in outbox.offered_lcs() if lc <= join['old_offer']}
+                    settled += [lc for lc in offered if lc not in settled]
+                    waiting = [op for op in waiting if int(op['lc']) not in offered]
+                # What others added after this document's position it has never
+                # had. A snapshot from further on does not tell those apart.
+                countable = (position is not None and in_step
+                             and int(join.get('snapshot') or 0) <= int(position))
+                offers, report = join_server(
+                    tracker.data, server, gone,
+                    changed=changed, pending=waiting, ends=met.ends,
+                    unseen=({op.get('uid') for op in _from_elsewhere(incoming, int(position))
+                             if op.get('op') == 'entry.add'} if countable else None))
+
+                # Whether every change made here is known: queued, or noted.
+                accounted = (position is not None and in_step and not overtaken
+                             and (bool(noted.get('complete')) if noted else tracked))
+                if report.replaced and not accounted:
+                    # Some of it may have been changed here and never sent.
+                    # Nothing can tell, so the user gets to keep it.
+                    join = dict(join, replaced={'count': report.replaced,
+                                                'copy': _keep_a_copy(tracker, join)})
+                if report.lost:
+                    # Should this be interrupted, the document no longer shows
+                    # it the next time.
+                    join = dict(join, lost=sorted(report.lost.union(join.get('lost') or ())))
+                if join != state['join']:
+                    write_state({'join': join}, required=True)
+                tracker._save_data()
+
+                # What was queued goes as what is offered comes. Over the queue
+                # limit if need be: a long history is a big one-off batch, not
+                # a runaway, and it drains 500 at a time.
+                outbox.extend(offers, allow_overflow=True,
+                              replacing=settled + [int(op['lc']) for op in waiting])
+                # As in apply_pending(). With the end the document has now: a
+                # change queued here may have set another since.
+                ended = {uid for uid, _end in met.auto_closed + report.auto_closed}
+                for project in tracker.data.get('projects', []):
+                    for task in project.get('tasks', []):
+                        for entry in task.get('time_entries', []):
+                            if entry.get('uid') in ended and entry.get('end_time'):
+                                tracker._emit('entry.close', uid=entry['uid'],
+                                              end=entry['end_time'])
+
+                tracker.data['_sync_seq'] = reached
+                tracker.data.pop('_while_off', None)
+                tracker.data.pop('_not_sent', None)
+                tracker._save_data()
+
+                _discard_staged_snapshot()
+                sealed = _sealing()[1] is not None
+                counters = dict(join.get('floor') or {})
+                for device, lc in (join.get('lc') or {}).items():
+                    counters[device] = max(lc, counters.get(device, lc))
+                another_log = join.get('base_seq') is None
+                write_state(lambda state: {
+                    'join': None, 'seeded': True, 'joined': True, 'was_off': False,
+                    'settled': [], 'ahead': None,
+                    'base_seq': reached,
+                    'marks': _marked({} if another_log else state, tracker, reached),
+                    'device_lc': counters, 'device_lc_at': reached,
+                    # Of this log now, whichever it was before.
+                    'snapshot_seq': int(join.get('snapshot') or 0),
+                    'sealed_from': int(join.get('readable') or 0) if sealed else None,
+                    'replaced': (state.get('replaced') or [])
+                                + ([join['replaced']] if join.get('replaced') else []),
+                }, required=True)
+    except (LockTimeout, _NotNow):
+        return None
+
+    discarded = len(join.get('lost') or ())
+    sync_log.log('joined', why=join.get('why'), ops=len(incoming), offered=len(offers),
+                 replaced=report.replaced, discarded_time=discarded,
+                 auto_closed=len(ended), reached=reached)
+    return {'applied': met.applied, 'discarded_time': discarded,
+            'auto_closed': len(ended), 'base_seq': reached, 'offered': len(offers)}
+
+
+# Beside data.json, in a folder of its own that update.py leaves alone.
+COPIES_FOLDER = 'before-sync'
+
+
+def _keep_a_copy(tracker, join):
+    """
+    Copies data.json as it is on disk, before joining changes it.
+
+    One per join, named after when it began: an attempt that could not be
+    completed is repeated on every redraw, and by then the file may already
+    be the changed one.
+
+    :raises OSError: if it cannot be written. Nothing is replaced then.
+    :return: Where the copy is.
+    """
+    source = os.path.abspath(tracker.file_path)
+    folder = os.path.join(os.path.dirname(source), COPIES_FOLDER)
+    stem, extension = os.path.splitext(os.path.basename(source))
+    target = os.path.join(folder, '%s-%s%s' % (stem, join.get('began'), extension))
+    if not os.path.exists(target):
+        os.makedirs(folder, exist_ok=True)
+        shutil.copy2(source, target + '.tmp')
+        os.replace(target + '.tmp', target)
+    return target
+
+
+def forget_replaced(seen):
+    """
+    The user has seen the notices about replaced entries that name these
+    copies. Not simply all of them: another may have come since the page was
+    drawn.
+    """
+    write_state(lambda state: {'replaced': [
+        one for one in state.get('replaced') or [] if one.get('copy') not in seen]})
+
+
+def note_switched_off(tracker):
+    """
+    Notes in the document that synchronisation has just been switched off, and
+    so that whatever TimeTracker._note_while_off() adds from here on is
+    everything that was changed.
+
+    Without this - switched off while no interface was open, or by an older
+    version - the notes may begin too late. What they hold is still sent, but
+    the user is told if anything else had to give way.
+
+    A document that has never joined has nothing to compare with the server
+    yet, but it may have changes queued already, and those must not win over
+    what is changed after them.
+    """
+    if '_while_off' in tracker.data:
+        return
+    if '_sync_seq' not in tracker.data and not Outbox().has_pending():
+        return
+    with tracker.exclusive():
+        if '_while_off' not in tracker.data:
+            tracker.data['_while_off'] = {'complete': True, 'changed': {},
+                                          'at': tracker.data.get('_sync_seq')}
+            tracker._save_data()
 
 
 def offer_document(tracker):
     """
-    Queues this machine's existing document the first time it reaches a server.
+    Has this machine join, if it has not yet or has to do it again.
 
-    Whoever gets there first fills an empty account; a machine joining later
-    offers what it has too, and the operations settle by uid. That way a
-    document built up before synchronisation was switched on is not quietly
-    left behind - and re-offering the same objects costs nothing, because
-    creating something that already exists does nothing.
+    Whoever gets to an empty account first fills it; a machine joining later
+    adds what it has too, so that a document built up before synchronisation
+    was switched on is not left behind. Neither is queued here: first the
+    worker reads what the server holds, then apply_pending() offers the rest.
 
-    Done here rather than in the cycle because it reads the document, which
-    belongs to this thread. Called on every redraw, so the ordinary case -
-    already offered - has to be one cheap file read and nothing else.
+    Again, when the document says it was changed while synchronisation was off.
+    Usually _note_switch() has noticed that already, but a machine on which
+    only a server runs has nobody to notice the switch.
+
+    Called on every redraw, so the ordinary case has to be one cheap file read
+    and nothing else.
+
+    :return: Whether joining has begun just now.
     """
-    if read_state().get('seeded'):
-        return 0
-    outbox = tracker.op_outbox
-    if outbox is None or not sync_client.load_credentials():
-        return 0
+    def wanted():
+        state = read_state()
+        return not state.get('join') and (not state.get('seeded')
+                                          or '_while_off' in tracker.data)
 
+    if not wanted() or tracker.op_outbox is None or not sync_client.load_credentials():
+        return False
     try:
-        # Re-checked under a lock, and the queueing and the mark made together
-        # inside it. Two browser tabs redraw independently and would otherwise
-        # both see "not offered yet" and both queue the whole document, which
-        # is two copies of every operation the other machine has to chew
-        # through. And were the mark written only afterwards, a machine shut
-        # down midway would start over from the beginning every time it was
-        # opened, until the queue filled up and every later change was
-        # dropped in silence.
+        # Re-checked under a lock: two browser tabs redraw independently.
         with locked(_seed_lock_path()):
-            if read_state().get('seeded'):
-                return 0
-            ops = seed_operations(tracker.data)
-            if ops:
-                # Over the queue limit if need be: a long history is a big
-                # one-off batch, not a runaway, and it drains 500 at a time.
-                outbox.extend(ops, allow_overflow=True)
-            write_state({'seeded': True})
-            sync_log.log('offered', ops=len(ops),
-                         projects=len(tracker.data.get('projects', [])))
-            return len(ops)
-    except Exception:
-        # Same reasoning as _emit: a queue that will not take a write costs a
-        # sync, never the application. Nothing is marked, so this is tried
-        # again on the next redraw.
-        return 0
+            if not wanted():
+                return False
+            _start_join('switched_on' if '_while_off' in tracker.data else 'first',
+                        _document_name(tracker))
+    except (OSError, LockTimeout):
+        return False        # tried again on the next redraw
+    nudge()
+    return True
 
 
 # How far the log may run past the snapshot before a new one is worth making.
@@ -1973,6 +2607,8 @@ def offer_snapshot(tracker):
     :return: The sequence number staged, or 0 when nothing was.
     """
     state = read_state()
+    if state.get('join') or not state.get('seeded'):
+        return 0        # has not read this log from its beginning
     if int(state.get('snapshot_staged') or 0):
         return 0                                  # one is already waiting
 
@@ -2033,10 +2669,10 @@ def bring_up_to_date(tracker, config):
     Four processes reach this - the interface, and the MCP, REST and SOAP
     servers. They differ in what they make of the outcome and in nothing
     else, so the sequence lives here rather than in four copies that would
-    drift apart. And the order is not arbitrary: the cursor is realigned
-    before anything is applied, the document is offered before a cycle can
-    run without it, and a snapshot is offered only by a machine that managed
-    to save what it was just given.
+    drift apart. And the order is not arbitrary: a document that is not in
+    step with the server is noticed before anything is applied to it, and a
+    snapshot is offered only by a machine that managed to save what it was
+    just given.
 
     Call it where the caller has this moment loaded the document from disk
     and owns it - the top of a redraw, or the start of a request. That is the
@@ -2063,14 +2699,17 @@ def bring_up_to_date(tracker, config):
     outcome = {'applied': None, 'save_error': None}
     try:
         sync_log.configure(config)
+        was_on = tracker.op_outbox is None and _was_switched_on()
         # Outside the check below on purpose: this call is what stops the
         # worker as well as what starts it.
         ensure_started(config)
         if tracker.op_outbox is None:
+            if was_on:
+                note_switched_off(tracker)
             return outcome
 
         # Before anything is applied: if data.json has been restored from a
-        # backup, the cursor has to come back with it.
+        # backup, what is waiting does not fit it any more.
         align_cursor(tracker)
         offer_document(tracker)
         try:
@@ -2082,6 +2721,8 @@ def bring_up_to_date(tracker, config):
             # incoming changes as saved when they were not.
             outcome['save_error'] = str(exc)
             return outcome
+        if outcome['applied'] and outcome['applied'].get('offered'):
+            nudge()         # do not wait out the interval to send it
         offer_snapshot(tracker)
     except Exception:
         pass
@@ -2229,8 +2870,13 @@ def ensure_started(config=None):
             # included a pause measured in half hours. Left standing, the
             # interface would go on reporting a problem the user has already
             # corrected, and refuse to try again long after they did.
-            write_state({'configured_url': wanted, 'last_error': None,
-                         'failures': 0, 'next_attempt': 0})
+            changes = {'configured_url': wanted, 'last_error': None,
+                       'failures': 0, 'next_attempt': 0}
+            if (state.get('account') and not state.get('server')
+                    and state.get('last_error') != 'address_changed'):
+                # A version before issue #720 did not note whose log it reads.
+                changes['server'] = state.get('configured_url')
+            write_state(changes)
         try:
             _interval_minutes = int(sync_cfg.get('interval_minutes')
                                     or DEFAULT_INTERVAL_MINUTES)
@@ -2306,7 +2952,8 @@ def status_summary():
              queue refused when it was full (issue #653): 'queue_full',
              whether the next change would be refused, and 'refused', the
              record Outbox.refused() keeps until the user has seen it, or
-             None.
+             None. 'replaced' is what joining took from the server instead of
+             this machine's version (issue #720), see _DEFAULT_STATE.
     """
     state = read_state()
     pending, queue_full, refused = 0, False, None
@@ -2343,4 +2990,5 @@ def status_summary():
         'base_seq': state.get('base_seq', 0),
         'queue_full': queue_full,
         'refused': refused,
+        'replaced': state.get('replaced') or [],
     }
