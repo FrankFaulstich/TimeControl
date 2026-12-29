@@ -290,8 +290,9 @@ together, without asking: the installation fetches everything that account
 holds, and sends it everything it does not know. That is wrong for somebody
 else's account. End-to-end encryption only delays it: the key on the machine
 belongs to the first account, so synchronisation stops at the mismatch, but the
-settings then ask for the passphrase again, and once it is entered the exchange
-goes ahead, sealed.
+settings then ask for the passphrase again. Unless that account already holds
+encrypted data the passphrase does not open, the exchange then goes ahead,
+sealed.
 
 **What keeps accounts apart.** Every request after signing in acts on the
 account its token belongs to; the token says which, never the request. Each

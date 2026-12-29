@@ -148,11 +148,23 @@ class TestThePassphraseIsTreatedAsUnrecoverable(unittest.TestCase):
         self.assertTrue(compared,
                         'the confirmation field is never compared with the first')
 
-    def test_nothing_claims_to_know_whether_the_passphrase_was_right(self):
+    def test_a_typed_passphrase_goes_through_the_engine(self):
         """
-        Nothing on this machine can tell. A mistyped passphrase yields a
-        perfectly valid key that simply is not the right one - so the screen
-        must offer the fingerprint to compare, not a verdict it cannot reach.
+        Issue #721. A mistyped passphrase yields a perfectly valid key, and
+        only the engine can try it on what the server holds. The key store
+        would take it.
+        """
+        tree = _tree()
+        self.assertIn('sync_engine.enter_passphrase',
+                      _calls(_function('_enter_passphrase', tree)))
+        for name in ('render_encryption_settings', '_render_key_from_elsewhere'):
+            self.assertIn('_enter_passphrase', _calls(_function(name, tree)))
+        self.assertNotIn('sync_secret.unlock', _calls(tree))
+
+    def test_no_verdict_but_the_engines(self):
+        """
+        With nothing encrypted on the server yet, nobody can tell. Then the
+        screen offers the fingerprint to compare.
         """
         source = ast.get_source_segment(
             _source(), _function('render_encryption_settings')) or ''
@@ -233,11 +245,11 @@ class TestAPassphraseChangedElsewhereHasAWayIn(unittest.TestCase):
 
     def test_that_field_adds_a_key_rather_than_replacing_one(self):
         """
-        unlock() writes through the keyring and keeps what was there. The
+        The engine writes through the keyring and keeps what was there. The
         screen must go through it rather than inventing its own path.
         """
         function = _function('_render_key_from_elsewhere')
-        self.assertIn('sync_secret.unlock', _calls(function))
+        self.assertIn('_enter_passphrase', _calls(function))
         self.assertNotIn('sync_secret.forget_key', _calls(function))
         self.assertNotIn('sync_secret.enable', _calls(function))
 

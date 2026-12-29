@@ -167,14 +167,16 @@ class TestTheSecondMachine(Isolated):
         self.assertEqual(sync_secret.status(config)[0], sync_secret.LOCKED)
 
         self.assertEqual(sync_secret.unlock(config, 'gemeinsame Passphrase'),
-                         sync_secret.READY)
-        self.assertEqual(sync_secret.status(config)[1], first)
+                         sync_secret.UNCHECKED)
+        self.assertEqual(sync_secret.waiting(config), first)
+        self.assertTrue(sync_secret.settle(first, opens=True, seals=True))
+        self.assertEqual(sync_secret.status(config), (sync_secret.READY, first))
 
     def test_a_mistyped_passphrase_gives_a_different_key(self):
         config, _ = sync_secret.enable({}, 'gemeinsame Passphrase')
         right = sync_secret.status(config)[1]
         sync_secret.unlock(config, 'gemeinsame Passphrase ')
-        self.assertNotEqual(sync_secret.status(config)[1], right)
+        self.assertNotEqual(sync_secret.waiting(config), right)
 
     def test_the_fingerprint_is_what_makes_that_visible(self):
         config, _ = sync_secret.enable({}, 'gemeinsame Passphrase')
@@ -193,6 +195,113 @@ class TestTheSecondMachine(Isolated):
     def test_unlocking_an_account_that_is_switched_off_does_nothing(self):
         self.assertEqual(sync_secret.unlock(_config(enabled=False), 'x'),
                          sync_secret.OFF)
+
+
+class TestATypedKeyWaits(Isolated):
+    """
+    Issue #721. Every passphrase gives a valid key, so what was typed must not
+    seal anything before it was tried on what the server holds.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.config, _ = sync_secret.enable({}, 'gemeinsame Passphrase')
+        self.right = sync_secret.status(self.config)[1]
+
+    def type(self, passphrase):
+        self.assertEqual(sync_secret.unlock(self.config, passphrase),
+                         sync_secret.UNCHECKED)
+        return sync_secret.waiting(self.config)
+
+    def in_use(self):
+        return sync_secret.status(self.config)
+
+    def test_no_key_is_handed_out_meanwhile(self):
+        """Not even the one from before: typing another puts it in doubt."""
+        self.type('etwas anderes')
+        self.assertEqual(self.in_use(), (sync_secret.UNCHECKED, None))
+        self.assertEqual(sync_secret.keyring(self.config), [])
+
+    def test_an_older_version_finds_no_key_in_the_file(self):
+        """It would seal with whatever stands under 'key'."""
+        sync_secret.forget_key()
+        self.type('etwas anderes')
+        self.assertNotIn('key', sync_secret.stored())
+
+    def test_one_that_fits_seals_and_the_earlier_one_still_opens(self):
+        new = self.type('neue Passphrase')
+        self.assertTrue(sync_secret.settle(new, opens=True, seals=True))
+        self.assertEqual(sync_secret.keyring(self.config), [new, self.right])
+        self.assertIsNone(sync_secret.waiting(self.config))
+
+    def test_one_that_only_opens_never_seals(self):
+        other = self.type('vertippt')
+        self.assertTrue(sync_secret.settle(other, opens=True, seals=False))
+        self.assertEqual(self.in_use(), (sync_secret.READY, self.right))
+        self.assertEqual(sync_secret.keyring(self.config), [self.right, other])
+
+    def test_and_takes_none_of_the_others_away(self):
+        new = self.type('neue Passphrase')
+        sync_secret.settle(new, opens=True, seals=True)
+        other = self.type('vertippt')
+        sync_secret.settle(other, opens=True, seals=False)
+        self.assertEqual(sync_secret.keyring(self.config), [new, other, self.right])
+
+    def test_one_that_does_not_fit_leaves_everything_as_it_was(self):
+        before = sync_secret.stored()
+        self.assertTrue(sync_secret.settle(self.type('vertippt'), False, False))
+        self.assertEqual(sync_secret.stored(), before)
+
+        sync_secret.forget_key()
+        self.assertTrue(sync_secret.settle(self.type('vertippt'), False, False))
+        self.assertIsNone(sync_secret.stored())
+        self.assertEqual(self.in_use()[0], sync_secret.LOCKED)
+
+    def test_a_verdict_on_another_one_changes_nothing(self):
+        """The worker may still be trying the one typed before."""
+        first = self.type('vertippt')
+        second = self.type('gemeinsame Passphrase')
+        for opens in (True, False):
+            self.assertFalse(sync_secret.settle(first, opens, seals=opens))
+        self.assertEqual(sync_secret.waiting(self.config), second)
+
+    def test_nor_does_one_on_a_key_that_was_forgotten(self):
+        key = self.type('gemeinsame Passphrase')
+        sync_secret.forget_key()
+        self.assertFalse(sync_secret.settle(key, opens=True, seals=True))
+        self.assertIsNone(sync_secret.stored())
+
+    def test_one_typed_for_another_salt_or_account_does_not_count(self):
+        self.type('gemeinsame Passphrase')
+        other = _config(salt='cd' * 16)
+        self.assertIsNone(sync_secret.waiting(other))
+        self.assertEqual(sync_secret.status(other)[0], sync_secret.STALE)
+        self._sign_in('somebody-else')
+        self.assertIsNone(sync_secret.waiting(self.config))
+
+    def test_its_fingerprint_can_be_compared_while_it_waits(self):
+        key = self.type('vertippt')
+        self.assertEqual(sync_secret.fingerprint_of(self.config),
+                         sync_crypto.fingerprint(key))
+
+    def test_which_salt_a_key_is_from_is_kept(self):
+        new = {'sync': {'e2ee': dict(self.config['sync']['e2ee'], salt='cd' * 16)}}
+        sync_secret.unlock(new, 'neue Passphrase')
+        key = sync_secret.waiting(new)
+        sync_secret.settle(key, opens=True, seals=True)
+        self.assertEqual(sync_secret.held(new), [(key, True), (self.right, False)])
+
+    def test_a_key_file_from_before_reads_as_ever(self):
+        """No salt was noted for the earlier keys then."""
+        new = self.type('neue Passphrase')
+        sync_secret.settle(new, opens=True, seals=True)
+        record = sync_secret.stored()
+        for entry in record['previous']:
+            del entry['salt']
+        sync_client._write_private(sync_secret._key_path(), record)
+        self.assertEqual(self.in_use(), (sync_secret.READY, new))
+        self.assertEqual(sync_secret.keyring(self.config), [new, self.right])
+        self.assertEqual(sync_secret.held(self.config), [(new, True), (self.right, None)])
 
 
 class TestWhenTheKeyDoesNotBelongHere(Isolated):

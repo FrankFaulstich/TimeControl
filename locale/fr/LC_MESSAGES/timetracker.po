@@ -3492,3 +3492,34 @@ msgstr "Les fichiers de synchronisation de cet ordinateur étaient occupés. Une
 
 msgid "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."
 msgstr "Ce compte est déjà chiffré, mais cet appareil n'a pas ses réglages. Rien n'est envoyé ; les modifications faites ici sont conservées jusqu'à ce qu'il puisse participer. Copiez le fichier config.json depuis un appareil où le chiffrement est activé – il contient le sel – et redémarrez l'application. Saisissez ensuite ici la même phrase secrète."
+
+msgid "This passphrase does not open the encrypted data on the server, so it was not kept and nothing was sent with it. Check it and enter it again in the settings."
+msgstr "Cette phrase secrète n'ouvre pas les données chiffrées du serveur. Elle n'a donc pas été conservée et rien n'a été envoyé avec elle. Vérifiez-la et saisissez-la à nouveau dans les réglages."
+
+msgid "The passphrase entered on this device has not been compared with the server yet. Nothing is sent until that has happened."
+msgstr "La phrase secrète saisie sur cet appareil n'a pas encore été comparée avec le serveur. D'ici là, rien n'est envoyé."
+
+msgid "The passphrase entered here could not be compared with the encrypted data on the server yet. Nothing is sent until that has happened. It is tried again with every synchronisation."
+msgstr "La phrase secrète saisie ici n'a pas encore pu être comparée avec les données chiffrées du serveur. D'ici là, rien n'est envoyé. Une nouvelle tentative a lieu à chaque synchronisation."
+
+msgid "Key stored. It opens the encrypted data on the server."
+msgstr "Clé enregistrée. Elle ouvre les données chiffrées du serveur."
+
+msgid "Comparing the passphrase with the server..."
+msgstr "Comparaison de la phrase secrète avec le serveur..."
+
+#, python-brace-format
+msgid "The passphrase could not be compared with the encrypted data on the server yet, and nothing is sent until that has happened. The reason: {reason}"
+msgstr "La phrase secrète n'a pas encore pu être comparée avec les données chiffrées du serveur, et d'ici là rien n'est envoyé. La raison : {reason}"
+
+msgid "The server already holds a summary of exactly this state, so the passphrase has not been changed. Change something on this device, for example the note of a task, let it synchronise and try again."
+msgstr "Le serveur possède déjà un résumé de cet état précis, la phrase secrète n'a donc pas été changée. Modifiez quelque chose sur cet appareil, par exemple la note d'une tâche, laissez-le se synchroniser et réessayez."
+
+msgid "This device already has that passphrase. What it cannot read was sealed with another one, perhaps mistyped on another device."
+msgstr "Cet appareil possède déjà cette phrase secrète. Ce qu'il ne peut pas lire a été chiffré avec une autre, peut-être mal saisie sur un autre appareil."
+
+msgid "Key added, but only for reading. This device goes on using the passphrase it had. If that one was mistyped or is out of date, set a new one for all devices with \"Change the passphrase\"."
+msgstr "Clé ajoutée, mais seulement pour la lecture. Cet appareil continue d'utiliser la phrase secrète qu'il avait. Si elle était mal saisie ou n'est plus à jour, définissez-en une nouvelle pour tous les appareils avec « Changer la phrase secrète »."
+
+msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
+msgstr "Cette phrase secrète a déjà été utilisée pour ce compte. Choisissez-en une nouvelle : un appareil qui connaît les deux ne pourrait pas savoir laquelle est en vigueur."

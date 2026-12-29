@@ -85,6 +85,8 @@ class Account:
     def put_snapshot(self, seq, document):
         if seq != len(self.log):
             return {'ok': False, 'error': 'not_at_head'}
+        if self.snapshot and seq <= self.snapshot['seq']:
+            return {'ok': False, 'error': 'not_newer'}
         self.snapshot = {'seq': seq, 'document': copy.deepcopy(document)}
         return {'ok': True, 'snapshot_seq': seq}
 

@@ -1214,8 +1214,18 @@ def render_encryption_settings(config):
                    "the device that has it."))
         return
 
-    if state in (sync_secret.LOCKED, sync_secret.STALE):
-        if state == sync_secret.LOCKED:
+    if state in (sync_secret.LOCKED, sync_secret.UNCHECKED, sync_secret.STALE):
+        if state == sync_secret.UNCHECKED:
+            st.warning(_("The passphrase entered here could not be compared with the "
+                         "encrypted data on the server yet. Nothing is sent until "
+                         "that has happened. It is tried again with every "
+                         "synchronisation."))
+            st.caption(_("Key fingerprint: {fingerprint}").format(
+                fingerprint=sync_secret.fingerprint_of(config)))
+        elif sync_engine.failure_on_record()[0] == 'e2ee_wrong_passphrase':
+            # Typed while the server was out of reach, and refused since.
+            st.warning(sync_error_message('e2ee_wrong_passphrase'))
+        elif state == sync_secret.LOCKED:
             st.warning(_("On for this account, but this device does not have the "
                          "key yet. Nothing is being synchronised until you enter "
                          "the passphrase."))
@@ -1230,16 +1240,16 @@ def render_encryption_settings(config):
                 if not passphrase:
                     set_feedback(_("Please enter the passphrase."), 'error')
                 else:
-                    with st.spinner(_("Deriving the key...")):
-                        sync_secret.unlock(config, passphrase)
-                    # Deliberately not "correct" or "wrong": nothing here can
-                    # tell. A mistyped passphrase yields a perfectly valid key
-                    # that simply is not the right one, and the only honest
-                    # check is the fingerprint, compared against the other
-                    # device by the one person who can see both.
-                    set_feedback(_("Key stored. Check that the fingerprint matches "
-                                   "your other device."))
-                    sync_engine.nudge(force=True)
+                    outcome = _enter_passphrase(config, passphrase)
+                    if outcome and outcome.get('compared'):
+                        set_feedback(_("Key stored. It opens the encrypted data on "
+                                       "the server."))
+                    elif outcome:
+                        # Nothing sealed there yet, so nothing could tell a
+                        # mistyped one. Only the person who sees both devices
+                        # can.
+                        set_feedback(_("Key stored. Check that the fingerprint matches "
+                                       "your other device."))
                 st.rerun()
         return
 
@@ -1257,7 +1267,7 @@ def render_encryption_settings(config):
                      key="e2ee_resume_btn"):
             updated, result = sync_secret.enable(config)
             save_config(updated)
-            if result == sync_secret.READY:
+            if result in (sync_secret.READY, sync_secret.UNCHECKED):
                 set_feedback(_("Encryption is on again."))
             elif result == sync_secret.LOCKED:
                 set_feedback(_("Encryption is on again. This device no longer "
@@ -1319,6 +1329,38 @@ def render_encryption_settings(config):
             st.rerun()
 
 
+def _enter_passphrase(config, passphrase):
+    """
+    Hands a typed passphrase to the engine, which tries it on what the server
+    holds, and says so when it does not fit or could not be tried (issue #721).
+
+    :return: The engine's answer when this device seals with the passphrase
+             from now on. What to say then is up to the caller. None in every
+             other case, which has been explained already.
+    """
+    with st.spinner(_("Comparing the passphrase with the server...")):
+        outcome = sync_engine.enter_passphrase(config, passphrase)
+    if outcome.get('waiting'):
+        set_feedback(_("The passphrase could not be compared with the encrypted data "
+                       "on the server yet, and nothing is sent until that has "
+                       "happened. The reason: {reason}").format(
+                           reason=sync_error_message(outcome.get('error'))), 'info')
+    elif outcome.get('known'):
+        set_feedback(_("This device already has that passphrase. What it "
+                       "cannot read was sealed with another one, perhaps "
+                       "mistyped on another device."), 'info')
+    elif not outcome.get('ok'):
+        set_feedback(sync_error_message(outcome.get('error')), 'error')
+    elif not outcome.get('seals'):
+        set_feedback(_("Key added, but only for reading. This device goes "
+                       "on using the passphrase it had. If that one was "
+                       "mistyped or is out of date, set a new one for all "
+                       "devices with \"Change the passphrase\"."), 'info')
+    else:
+        return outcome
+    return None
+
+
 def _render_key_from_elsewhere(config):
     """
     The way back in when somebody changed the passphrase on another device.
@@ -1334,10 +1376,10 @@ def _render_key_from_elsewhere(config):
         last = sync_engine.status_summary().get('error')
     except Exception:
         return
-    if last != 'e2ee_unknown_key':
+    if last not in ('e2ee_unknown_key', 'e2ee_wrong_passphrase'):
         return
 
-    st.warning(sync_error_message('e2ee_unknown_key'))
+    st.warning(sync_error_message(last))
     with st.form("e2ee_add_key_form"):
         passphrase = st.text_input(_("New passphrase"), type="password",
                                    key="e2ee_add_pass")
@@ -1345,13 +1387,11 @@ def _render_key_from_elsewhere(config):
             if not passphrase:
                 set_feedback(sync_error_message('no_passphrase'), 'error')
             else:
-                with st.spinner(_("Deriving the key...")):
-                    sync_secret.unlock(config, passphrase)
                 # Added beside the key already here, never in place of it:
                 # the log still holds work sealed with the older one.
-                set_feedback(_("Key added. The older one is kept, so what was "
-                               "synchronised before stays readable."))
-                sync_engine.nudge(force=True)
+                if _enter_passphrase(config, passphrase):
+                    set_feedback(_("Key added. The older one is kept, so what was "
+                                   "synchronised before stays readable."))
             st.rerun()
 
 

@@ -96,6 +96,9 @@ TERMINAL_ERRORS = frozenset((
     # part. Every one of these waits on a person - typing the passphrase,
     # correcting a setting - so retrying sooner would only fill the log.
     'e2ee_locked', 'e2ee_stale', 'e2ee_no_salt',
+    # The passphrase typed while the server was out of reach does not open
+    # what it holds.
+    'e2ee_wrong_passphrase',
     # Something sealed arrived that this machine cannot read. Carrying on
     # would mean applying nothing and moving the cursor past it anyway, which
     # is how a machine silently stops receiving and nobody finds out.
@@ -127,6 +130,7 @@ _config_seen = None
 # source; this is for the paths that return a code rather than record one.
 _E2EE_NOT_READY = {
     sync_secret.LOCKED: 'e2ee_locked',
+    sync_secret.UNCHECKED: 'e2ee_unchecked',
     sync_secret.STALE: 'e2ee_stale',
     sync_secret.NO_SALT: 'e2ee_no_salt',
     sync_secret.NOT_SIGNED_IN: 'not_signed_in',
@@ -882,7 +886,8 @@ def _log_is_not_the_one_we_know(state, head):
     else's it puts two people's data together, without asking. End-to-end
     encryption only delays it: the key belongs to the first account, so the
     cycle stops with e2ee_stale, but the app answers that by asking for the
-    passphrase again. One installation is one account's.
+    passphrase again, and takes any unless the account already holds sealed
+    data. One installation is one account's.
 
     Both are rare, and both are indistinguishable from working correctly from
     the outside, which is exactly why they are worth detecting rather than
@@ -972,7 +977,9 @@ def _nothing_to_do(state, since, outbox, looked_as=None):
     # by a cycle that reached head, and a machine with nothing to do is
     # precisely a machine that is at head - so leaving this out would mean a
     # quiet installation never published a snapshot at all.
-    _offer_staged_snapshot(head, outbox, looked_as)
+    refused = _offer_staged_snapshot(head, outbox, looked_as)
+    if refused:
+        return refused
     sync_log.log('cycle.idle', head=head)
     return {'ok': True, 'sent': 0, 'received': 0, 'more': False}
 
@@ -1040,7 +1047,7 @@ def _plain_mark(who, log, snapshot):
 _NOT_THROUGH = 'not_through'
 
 
-def _look_for_sealed(pages=None):
+def _look_for_sealed(pages=None, passes_over=None):
     """
     Whether the server holds anything sealed, in its log or as its snapshot.
 
@@ -1051,19 +1058,30 @@ def _look_for_sealed(pages=None):
     long log would never be looked through over a bad connection.
 
     :param pages: Stop after so many. None to go to the end.
+    :param passes_over: Asked about each sealed thing found, with its position;
+                        true to go on behind it. None stops at the first.
     :return: None when there is nothing, 'e2ee_sealed_but_off' when there is,
              _NOT_THROUGH, or the code of the failure that kept it from
              finding out. Not knowing is not an all-clear: nothing may be
              sent on anything but None.
     """
     who = _signed_in_as()
-    began = at, seen = _plain_so_far(read_state(), who)
-    started_over = False
+    began = plain = at, seen = _plain_so_far(read_state(), who)
+    started_over = passed_over = False
+
+    def stops_at(sealed, position):
+        nonlocal passed_over
+        if passes_over is None or not passes_over(sealed, position):
+            return True
+        passed_over = True
+        return False
 
     def look():
-        nonlocal at, seen, started_over
+        nonlocal at, seen, started_over, plain
         fetched = 0
         while pages is None or fetched < pages:
+            if not passed_over:
+                plain = at, seen
             page = sync_client.pull(at)
             fetched += 1
             if not page.get('ok'):
@@ -1085,7 +1103,8 @@ def _look_for_sealed(pages=None):
                 snapshot = sync_client.get_snapshot()
                 if not snapshot.get('ok'):
                     return 'snapshot_unavailable'
-                if sync_crypto.is_sealed_document(snapshot.get('document')):
+                if (sync_crypto.is_sealed_document(snapshot.get('document'))
+                        and stops_at(snapshot['document'], int(snapshot.get('seq') or 0))):
                     return 'e2ee_sealed_but_off'
                 if int(snapshot.get('seq') or 0) < covers:
                     return 'bad_response'
@@ -1094,24 +1113,29 @@ def _look_for_sealed(pages=None):
                 continue
 
             ops = page.get('ops') or []
-            if any(sync_crypto.is_sealed(op) for op in ops):
+            if any(sync_crypto.is_sealed(op) and stops_at(op, int(op.get('s', 0)))
+                   for op in ops):
                 return 'e2ee_sealed_but_off'
             if not page.get('more') and not page.get('needs_snapshot'):
                 at = head
+                if not passed_over:
+                    plain = at, seen
                 return None
             reached = max([int(op.get('s', 0)) for op in ops] or [at])
             if reached <= at:
                 return 'bad_response'       # an answer that leads nowhere
             at = reached
+            if not passed_over:
+                plain = at, seen
         return _NOT_THROUGH
 
     found = look()
     if _signed_in_as() != who:
         # Somebody signed in elsewhere meanwhile. The answers may come from
         # two logs, so they say nothing about either.
-        return _look_for_sealed(pages)
-    if (at, seen) != began:
-        write_state({'plain_to': _plain_mark(who, at, seen)})
+        return _look_for_sealed(pages, passes_over)
+    if plain != began:
+        write_state({'plain_to': _plain_mark(who, *plain)})
     return found
 
 
@@ -1161,6 +1185,163 @@ def set_up_encryption(config, passphrase):
     return sync_secret.enable(config, passphrase)
 
 
+def _opens(sealed, position, key, account):
+    """
+    Whether a key opens a sealed operation or document.
+
+    Also when the envelope names the key and it does not: then what is there
+    is damaged, or of a later version, and the passphrase is not to blame.
+    """
+    if sync_crypto.is_sealed(sealed):
+        named = sync_crypto.sealed_key_id(sealed)
+    else:
+        named = sync_crypto.sealed_document_key_id(sealed)
+    if named == sync_crypto.key_id(key):
+        return True
+    try:
+        if sync_crypto.is_sealed(sealed):
+            sync_crypto.open_sealed(sealed, key, account)
+        else:
+            sync_crypto.open_document(sealed, key, account, position)
+    except sync_crypto.OpenError:
+        return False
+    return True
+
+
+def _try_waiting_key(config):
+    """
+    Tries the key that was typed on what the server holds, and puts it into
+    use or drops it (issue #721).
+
+    What decides is the snapshot, or without a sealed one the oldest sealed
+    operation: whoever joins has to be able to read that. Not the newest,
+    which may come from a device with a mistyped or an outdated key.
+
+    Two things only a machine that already holds keys can tell. What one from
+    an earlier salt opens was sealed before encryption was set up anew, and
+    says nothing about the passphrase in force now. And a key that does not
+    open what decides, but something later that nothing here opens, is the one
+    another device mistyped: worth having to read that, never to seal with.
+
+    With nothing sealed on the server there is nothing to try it on, and it
+    is accepted.
+
+    :return: {'ok': True, 'compared': whether there was anything to try it on,
+             'seals': False when it was only kept for reading} or
+             {'ok': False, 'error': code}. After 'e2ee_wrong_passphrase' the
+             key is gone, and 'settled' is False when it was before: another
+             was typed meanwhile, or tried by somebody else. 'known' is True
+             when it is one this device seals or has sealed with, so that what
+             it does not open is another device's doing. With any other code
+             it is still waiting. None when somebody signed in elsewhere
+             meanwhile, or the key is not to be found any more.
+    :rtype: dict
+    """
+    who, account = _signed_in_as(), sync_secret.account_context()
+    key = sync_secret.waiting(config)
+    if key is None:
+        return {'ok': False, 'error': None}
+    in_use = sync_secret.held(config)
+    # Those from this salt only count while the one in use is among them.
+    # Otherwise there is none to go on sealing with.
+    ours = [k for k, from_this_salt in in_use if from_this_salt and in_use[0][1]]
+    earlier = [k for k, from_this_salt in in_use if from_this_salt is False]
+    # From before issue #721, so the file does not say which salt.
+    unsure = [k for k, from_this_salt in in_use if from_this_salt is None]
+    # Whether what decides has been met, and what the key is good for so far.
+    decided, opens, seals = False, True, True
+    in_doubt = False
+
+    def passes_over(sealed, position):
+        nonlocal decided, opens, seals, in_doubt
+        if _opens(sealed, position, key, account):
+            opens, seals = True, not decided
+            return False
+        if any(_opens(sealed, position, k, account) for k in earlier):
+            return True
+        if any(_opens(sealed, position, k, account) for k in ours):
+            decided, opens = True, False
+            return True
+        if any(_opens(sealed, position, k, account) for k in unsure):
+            in_doubt = True
+            return True
+        opens = False
+        return False
+
+    found = _look_for_sealed(passes_over=passes_over)
+    if _signed_in_as() != who:
+        return {'ok': False, 'error': None}
+    if found not in (None, 'e2ee_sealed_but_off'):
+        sync_log.log('e2ee.not_compared', error=found)
+        return {'ok': False, 'error': found}
+    if in_doubt and found is None:
+        # It opened nothing, and what those keys opened may well be what
+        # should have decided.
+        opens = False
+    settled = sync_secret.settle(key, opens, seals)
+    sync_log.log('e2ee.compared', opens=opens, seals=seals,
+                 nothing_sealed=not (found or decided or in_doubt))
+    if not opens:
+        return {'ok': False, 'error': 'e2ee_wrong_passphrase', 'settled': settled,
+                'known': key in sync_secret.keyring(config)}
+    if not settled and key not in [k for k, _ours in sync_secret.held(config)]:
+        return {'ok': False, 'error': None}
+    return {'ok': True, 'compared': bool(found or decided), 'seals': seals}
+
+
+def enter_passphrase(config, passphrase):
+    """
+    Takes a passphrase somebody typed on a device of an encrypted account.
+
+    The settings screen comes here rather than to sync_secret.unlock(), which
+    cannot ask the server. A passphrase that does not fit is not kept. When
+    the server cannot be asked it is, but nothing is sent until a cycle has
+    tried it.
+
+    :return: What _try_waiting_key() says, with 'waiting' for a passphrase
+             that is kept and has not been tried yet, and 'known' for one this
+             device had already while the server holds something it cannot
+             read with any of them.
+    :rtype: dict
+    """
+    before = sync_secret.keyring(config)
+    try:
+        state = sync_secret.unlock(config, passphrase)
+        if state != sync_secret.UNCHECKED:
+            return {'ok': False, 'error': _E2EE_NOT_READY[state]}
+        outcome = _try_waiting_key(config)
+    except sync_crypto.SealError:
+        return {'ok': False, 'error': 'no_passphrase'}
+    except LockTimeout:
+        outcome = {'ok': False, 'error': 'local_busy'}
+    except OSError as exc:
+        sync_log.log('e2ee.local_io', detail=type(exc).__name__)
+        outcome = {'ok': False, 'error': 'local_io'}
+    state = sync_secret.status(config)[0]
+    if not outcome['ok'] and outcome['error'] is None:
+        outcome['error'] = _E2EE_NOT_READY.get(state, 'local_busy')
+    outcome['waiting'] = state == sync_secret.UNCHECKED
+    after = sync_secret.keyring(config)
+    known = outcome.get('known') or (outcome['ok'] and before and before[0] == after[0]
+                                     and set(before) == set(after))
+    if known:
+        # Then only what has become of the server's data since can have helped.
+        account = sync_secret.account_context()
+        known = _look_for_sealed(passes_over=lambda sealed, position: any(
+            _opens(sealed, position, key, account) for key in after)) == 'e2ee_sealed_but_off'
+    outcome['known'] = bool(known)
+    if known:
+        cured = failure_on_record()[0] != 'e2ee_unknown_key'
+    else:
+        cured = outcome['ok'] or outcome['waiting']
+    if cured:
+        # Here and not in the screen: a click while the server is being asked
+        # ends the run of the script, and the worker would go on waiting out
+        # the failure this has just cured.
+        nudge(force=True)
+    return outcome
+
+
 def _run_cycle_locked(outbox):
     global _config_seen
     state = read_state()
@@ -1182,13 +1363,33 @@ def _run_cycle_locked(outbox):
     # server at all: pushing would put readable operations into a log the
     # other machines expect to be sealed, and pulling would fetch sealed ones
     # this machine could only throw away. Each of these waits on a person, so
-    # each is terminal and the interface says which.
+    # each is terminal and the interface says which. The one exception is a
+    # passphrase that has not been tried yet: that is tried on what the server
+    # holds, and nothing is sent before it was (issue #721).
     if _never_encrypted_here():
         current = _reread_settings()
         if sync_secret.is_set_up(current):
             _config_seen = current
     sealing, key, account = _sealing()
+    if sealing == sync_secret.UNCHECKED:
+        tried = _try_waiting_key(_config_seen)
+        if tried['ok'] or tried.get('settled') is False or tried.get('known'):
+            # In the second case the verdict is on one that has been replaced
+            # meanwhile, and says nothing about the one in use now. In the
+            # third it is the one in use, or was: what this device cannot read
+            # comes up below.
+            sealing, key, account = _sealing()
+        elif tried['error']:
+            return _record_failure(tried['error'])
+        if sealing == sync_secret.UNCHECKED:
+            # Another one was typed meanwhile, or somebody signed in elsewhere.
+            return {'ok': True, 'sent': 0, 'received': 0,
+                    'progressed': True, 'more': True}
+        state = read_state()
     if sealing == sync_secret.LOCKED:
+        if state.get('last_error') == 'e2ee_wrong_passphrase':
+            # Still the reason there is no key, and the more useful one to read.
+            return _record_failure('e2ee_wrong_passphrase')
         return _record_failure('e2ee_locked')
     if sealing == sync_secret.STALE:
         return _record_failure('e2ee_stale')
@@ -1439,7 +1640,9 @@ def _run_cycle_locked(outbox):
     # Last, and only after a cycle that got everything: the server takes a
     # snapshot only from a machine that is at head, and this is the one moment
     # this machine knows it was.
-    _offer_staged_snapshot(max(head, reached), outbox, looked_as)
+    refused = _offer_staged_snapshot(max(head, reached), outbox, looked_as)
+    if refused:
+        return refused
     sync_log.log('cycle.ok', sent=len(batch), received=len(incoming),
                  head=head, reached=reached)
     return {'ok': True, 'sent': len(batch), 'received': len(incoming),
@@ -1599,6 +1802,10 @@ def change_passphrase(tracker, config, passphrase):
         return {'ok': False, 'error': 'no_passphrase'}
     if fresh == current:
         return {'ok': False, 'error': 'passphrase_unchanged'}
+    if fresh in sync_secret.keyring(config):
+        # A device that knows both reads everything either way. It would never
+        # stop, never be asked for this one, and go on sealing with the other.
+        return {'ok': False, 'error': 'passphrase_used_before'}
 
     at = read_state()
     head = int(at.get('server_head') or 0)
@@ -1687,6 +1894,8 @@ def _offer_staged_snapshot(head, outbox, looked_as=None):
 
     :param looked_as: Whose log this cycle looked through for sealed data
                       before sending anything, None when it did not.
+    :return: The outcome to end the cycle with when the account turns out to
+             be sealed with another key, None in every other case.
     """
     state = read_state()
     staged = int(state.get('snapshot_staged') or 0)
@@ -1732,6 +1941,32 @@ def _offer_staged_snapshot(head, outbox, looked_as=None):
     # server never sees.
     sealing, key, account = _sealing()
     if key is not None:
+        # A machine that is at head is not sent the snapshot, so it does not
+        # notice a passphrase that was changed on another one. Its own would
+        # then put the old passphrase back in force: the new one would be
+        # refused on every device it is typed on (issue #721).
+        #
+        # Only a newer one than this machine knows of says that. What it sent
+        # or took itself may be from before encryption was set up anew, and
+        # has to be replaced, or no device could ever join. So has one that
+        # the server has lost.
+        there = sync_client.get_snapshot()
+        if (not there.get('ok')
+                and there.get('error') not in ('no_snapshot', 'snapshot_unreadable')):
+            sync_log.log('snapshot.not_compared',
+                         error=there.get('error') or 'unreachable')
+            return              # stays, for the next cycle that got everything
+        if (sync_crypto.is_sealed_document(there.get('document'))
+                and int(there.get('seq') or 0) > int(state.get('snapshot_seq') or 0)
+                and not any(_opens(there['document'], int(there.get('seq') or 0),
+                                   k, account)
+                            for k in sync_secret.keyring(_config_seen))):
+            # Said, but not held against it for good: it can read the log, and
+            # goes on after the pause. What the other device sends next is
+            # what stops it until it has the new passphrase.
+            sync_log.log('snapshot.not_replaced', seq=staged)
+            _discard_staged_snapshot()
+            return _record_failure('e2ee_unknown_key')
         try:
             document = sync_crypto.seal_document(document, key, account, staged)
         except sync_crypto.SealError:
@@ -2745,6 +2980,10 @@ _wake = threading.Event()
 # and two of them would then push the same queue.
 
 
+_CURED_BY_A_KEY = ('e2ee_sealed_but_off', 'e2ee_locked', 'e2ee_stale')
+_CURED_BY_ANOTHER_KEY = ('e2ee_unknown_key', 'e2ee_wrong_passphrase')
+
+
 def _blocked(state):
     """
     Whether a failure is still being waited out.
@@ -2758,10 +2997,17 @@ def _blocked(state):
     One failure is not everybody's. The state is shared by every process on
     this machine, and a second installation without the encryption settings
     stops at sealed data. One that has them does not wait for that.
+
+    Nor does one wait for a passphrase that has been typed since. Ordinarily
+    enter_passphrase() has cleared the failure, but not when the app was
+    closed while it was asking the server.
     """
-    if (state.get('last_error') == 'e2ee_sealed_but_off'
-            and sync_secret.status(_config_seen)[0] == sync_secret.READY):
-        return False
+    told = state.get('last_error')
+    if told in _CURED_BY_A_KEY or told in _CURED_BY_ANOTHER_KEY:
+        now = sync_secret.status(_config_seen)[0]
+        if now == sync_secret.UNCHECKED or (now == sync_secret.READY
+                                            and told in _CURED_BY_A_KEY):
+            return False
     return int(state.get('next_attempt', 0)) > time.time()
 
 
