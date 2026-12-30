@@ -132,6 +132,15 @@ class TestNothingTheAppNeedsIsLeftOutOfTheBuild(unittest.TestCase):
                     'Add them to hiddenimports in TimeControl.spec, or let '
                     'the spec derive them.' % script)
 
+    def test_the_translations_lie_beside_the_code_that_loads_them(self):
+        """
+        i18n.py loads them from the folder it is in, and the settings offer
+        the languages found there (issue #723). In a build that is the top
+        of the bundle, so locale/ has to be there too.
+        """
+        self.assertTrue(_module_file('i18n'), 'i18n.py is not at the top any more')
+        self.assertIn(('locale', 'locale'), _assigned_list('datas', self.tree))
+
     def test_a_module_only_the_data_script_wants_is_noticed(self):
         """
         The test above is only worth its place if it would actually fail.

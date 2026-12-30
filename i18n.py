@@ -1,3 +1,8 @@
+"""
+The language of the interface: which one config.json chooses, and which there
+are translations for.
+"""
+
 import gettext
 import json
 import os
@@ -11,6 +16,17 @@ CONFIG_FILE = 'config.json'
 # TimeTrackerSL_GUI.py's _app_root()), so resolving 'locale' against cwd
 # would silently fail to find any translation there.
 _LOCALE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'locale')
+
+def language_available(language):
+    """
+    Whether the interface can be shown in a language. English is the language
+    of the source and needs no translations; any other one needs its compiled
+    catalogue, looked for where _initialize_translator() loads it from.
+
+    :param language: The code of the language, e.g. 'de'.
+    :return: True if the interface can be shown in it.
+    """
+    return language == 'en' or gettext.find('timetracker', _LOCALE_DIR, [language]) is not None
 
 def _initialize_translator():
     """
