@@ -13,6 +13,7 @@ import shutil
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from tt.TimeTracker import TimeTracker
+from tt import config_file
 from tt.filelock import LockTimeout
 from tt.task_order import (
     TASK_ORDER_NONE,
@@ -89,28 +90,47 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+# Why the last get_config() of this run could not read config.json, or None.
+_config_problem = None
+
 def get_config():
     """
     Reads the configuration from config.json.
 
-    :return: A dictionary containing the configuration, or an empty dict if reading fails.
+    :return: A dictionary containing the configuration. Empty if there is no
+        file yet - and if there is one that cannot be read: _config_problem
+        then says why, render_config_notice() tells the user, and
+        save_config() refuses to save it.
     """
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            pass
-    return {}
+    global _config_problem
+    _config_problem = None
+    try:
+        return config_file.read(CONFIG_FILE)
+    except config_file.ConfigUnreadable as error:
+        _config_problem = error
+        return {}
 
 def save_config(config):
     """
     Saves the given configuration dictionary to config.json.
 
+    A file that cannot be read is left as it is (issue #724) - also when it
+    can be again by now: what get_config() returned instead of its content
+    has only the settings of the form being saved in it, and all the others
+    would be gone.
+
     :param config: The configuration dictionary to save.
+    :return: True if it was saved. False if not: the file is the one from
+        before then, and the feedback line says why.
     """
-    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-        json.dump(config, f, indent=4)
+    try:
+        if _config_problem is not None:
+            raise _config_problem
+        config_file.write(config, CONFIG_FILE)
+    except (config_file.ConfigUnreadable, OSError) as error:
+        set_feedback(_("The settings could not be saved: {error}").format(error=error), 'error')
+        return False
+    return True
 
 # Themes whose file was renamed, by their old name. A config.json written
 # before the rename still names the old file. A new installation does not
@@ -435,6 +455,9 @@ render_icon_button_css()
 # --- State Management ---
 
 if 'tracker' not in st.session_state:
+    # Before the tracker, which may fail to be made and is tried again by the
+    # next run. See _another_data_file().
+    st.session_state.tracker_on_defaults = _config_problem is not None
     st.session_state.tracker = TimeTracker()
     st.session_state.tracker.initialize_dependencies()
     st.session_state.update_check = {'available': False}
@@ -475,6 +498,44 @@ if 'menu' not in st.session_state:
 _today = date.today()
 _marks_due = st.session_state.get('today_flags_set_on') != _today
 
+def _another_data_file():
+    """
+    The data file the settings name, if this session works on the default one
+    only because config.json could not be read when it began, and the settings
+    can be read again and name another (issue #724). None otherwise.
+
+    The session is not taken over to the other file. What is on the screen
+    names tasks by their number and projects by their name, and both may
+    exist there as well: the click that found the settings repaired would
+    then delete a project in the file nobody has seen yet.
+    render_config_notice() asks for a new start instead, and until then this
+    document is not synchronised.
+    """
+    if _config_problem is not None or not st.session_state.get('tracker_on_defaults'):
+        return None
+    data_file = config.get('data_file', 'data.json')
+    if not data_file or not isinstance(data_file, str):
+        return None
+    shown = st.session_state.tracker.file_path
+    same = os.path.abspath(data_file) == os.path.abspath(shown)
+    if not same:
+        try:
+            there = os.stat(data_file)
+            # Some file systems number no files: 0 says nothing.
+            same = there.st_ino != 0 and os.path.samestat(there, os.stat(shown))
+        except (OSError, ValueError):
+            pass # One of them may not exist
+    if not same:
+        return os.path.abspath(data_file)
+    if 'data_file' in config:
+        # The right file after all, and a session like any other from here on.
+        # Settings that name none do not say so: the file may have been
+        # renamed, and a new one begun, before it is repaired and put back.
+        st.session_state.tracker_on_defaults = False
+    return None
+
+_other_data_file = _another_data_file()
+
 # --- Synchronisation ---
 #
 # Three things happen here, in this order, and all of them are cheap: the
@@ -496,7 +557,12 @@ if SYNC_AVAILABLE:
         # lives across redraws, so a setting changed on the settings screen
         # has to reach it. The servers build a fresh tracker per request and
         # get their outbox from the constructor.
-        st.session_state.tracker.op_outbox = default_outbox_if_enabled(config)
+        #
+        # None, as if it was switched off, for a session that is not on the
+        # data file the settings name: the tasks of that other file would go
+        # to every machine.
+        st.session_state.tracker.op_outbox = (default_outbox_if_enabled(config)
+                                              if _other_data_file is None else None)
 
         # The notice from a previous run has been drawn by now, so it can go.
         # Cleared here rather than where it is shown, because a run that
@@ -973,6 +1039,7 @@ def render_header(title=None, subtitle=None):
                         else:
                             set_feedback(_("The update could not be downloaded."), 'error')
                         st.rerun()
+        render_config_notice()
         render_sync_notice()
         if title:
             st.title(title)
@@ -1013,6 +1080,31 @@ def _forget_replaced_cb(seen):
         sync_engine.forget_replaced(seen)
     except (LockTimeout, OSError):
         pass
+
+
+def render_config_notice():
+    """
+    Says that config.json cannot be read, on every page for as long as it is
+    so: the page looks as if all settings were lost, and with another data
+    file as if the tasks were. And that this is still the default data file,
+    once they can be read again and name another - see _another_data_file().
+    """
+    if _other_data_file is not None:
+        st.warning(_("The settings name {path} as the data file, but {other} is still open "
+                     "here. Start the application again to change over. Until then, what you "
+                     "enter here is kept in {other} only and is not synchronised.").format(
+                         path='`%s`' % _readable(_other_data_file),
+                         other='`%s`' % _readable(os.path.abspath(st.session_state.tracker.file_path))))
+    if _config_problem is None:
+        return
+    st.error(_("The settings in {path} cannot be read, so the default settings are used: "
+               "{error}").format(path='`%s`' % _readable(os.path.abspath(CONFIG_FILE)),
+                                 error=_readable(str(_config_problem)))
+             + "\n\n" +
+             _("The file is left as it is, and no settings can be changed until it can be "
+               "read again. Correct it, or rename it to start over with the default "
+               "settings, and then start the application again. Until then, tasks may "
+               "be missing here if they are kept in another file than data.json."))
 
 
 def render_sync_notice():
@@ -1287,15 +1379,15 @@ def render_encryption_settings(config):
         if st.button(_("Switch encryption back on"), use_container_width=True,
                      key="e2ee_resume_btn"):
             updated, result = sync_secret.enable(config)
-            save_config(updated)
-            if result in (sync_secret.READY, sync_secret.UNCHECKED):
-                set_feedback(_("Encryption is on again."))
-            elif result == sync_secret.LOCKED:
-                set_feedback(_("Encryption is on again. This device no longer "
-                               "has the key - enter the passphrase."))
-            else:
-                set_feedback(sync_error_message(result), 'error')
-            sync_engine.nudge(force=True)
+            if save_config(updated):
+                if result in (sync_secret.READY, sync_secret.UNCHECKED):
+                    set_feedback(_("Encryption is on again."))
+                elif result == sync_secret.LOCKED:
+                    set_feedback(_("Encryption is on again. This device no longer "
+                                   "has the key - enter the passphrase."))
+                else:
+                    set_feedback(sync_error_message(result), 'error')
+                sync_engine.nudge(force=True)
             st.rerun()
         return
 
@@ -1341,10 +1433,12 @@ def render_encryption_settings(config):
                     # encrypted this account already.
                     updated, result = sync_engine.set_up_encryption(config, first)
                 if result == sync_secret.READY:
-                    save_config(updated)
-                    set_feedback(_("Encryption is on. Write the passphrase down "
-                                   "somewhere safe - it cannot be recovered."))
-                    sync_engine.nudge(force=True)
+                    # Not saved, encryption stays off: the key derived here is
+                    # used by nothing, and the next try makes another.
+                    if save_config(updated):
+                        set_feedback(_("Encryption is on. Write the passphrase down "
+                                       "somewhere safe - it cannot be recovered."))
+                        sync_engine.nudge(force=True)
                 else:
                     set_feedback(sync_error_message(result), 'error')
             st.rerun()
@@ -1470,10 +1564,10 @@ def _render_encryption_off_buttons(config):
     col_off, col_forget = st.columns(2)
     with col_off:
         if st.button(_("Switch off"), use_container_width=True, key="e2ee_off_btn"):
-            save_config(sync_secret.disable(config))
-            set_feedback(_("Encryption off. New changes are sent unencrypted; the "
-                           "key is kept so what is already on the server stays "
-                           "readable."))
+            if save_config(sync_secret.disable(config)):
+                set_feedback(_("Encryption off. New changes are sent unencrypted; the "
+                               "key is kept so what is already on the server stays "
+                               "readable."))
             st.rerun()
     with col_forget:
         if st.button(_("Forget key"), use_container_width=True, key="e2ee_forget_btn"):
@@ -3667,9 +3761,16 @@ def view_settings():
     Each section reads and writes config.json independently via the shared
     `config` dict read once below - safe because only one section's form can
     actually be submitted per script rerun.
+
+    No section while config.json cannot be read. Each would show the defaults
+    as if they were what is set, and none could be saved; the header says what
+    is wrong instead.
     """
-    render_header(_("Settings"))
     config = get_config()
+    render_header(_("Settings"))
+    if _config_problem is not None:
+        _settings_back_button()
+        return
 
     with _settings_section("language", _("Change Language")):
         supported_languages = {'en': 'English', 'de': 'Deutsch', 'fr': 'Français', 'es': 'Español', 'cs': 'Čeština'}
@@ -3695,8 +3796,8 @@ def view_settings():
                 selected_index = lang_names.index(selected_lang_name)
                 new_lang_code = lang_codes[selected_index]
                 config['language'] = new_lang_code
-                save_config(config)
-                set_feedback(_("Language changed. Please restart the application for the changes to take effect."))
+                if save_config(config):
+                    set_feedback(_("Language changed. Please restart the application for the changes to take effect."))
                 st.rerun()
 
     with _settings_section("restore", _("Restore Previous Version")):
@@ -3780,7 +3881,8 @@ def view_settings():
                             st.error(_("Error: The directory '{dir}' does not exist.").format(dir=directory))
                         else:
                             config['data_file'] = new_path_input # Store user's relative/simple path
-                            save_config(config)
+                            if not save_config(config):
+                                st.rerun() # The data stays where the settings say it is
 
                             feedback_message = _("Storage location updated. Please restart the application for the changes to take effect.")
                             feedback_type = 'success'
@@ -3812,8 +3914,8 @@ def view_settings():
             submitted = st.form_submit_button(_("Save"), use_container_width=True)
             if submitted:
                 config['report_format'] = selected_format
-                save_config(config)
-                set_feedback(_("Report format updated."))
+                if save_config(config):
+                    set_feedback(_("Report format updated."))
                 st.rerun()
 
     with _settings_section("port", _("Streamlit Port Settings")):
@@ -3825,8 +3927,8 @@ def view_settings():
             submitted = st.form_submit_button(_("Save"), use_container_width=True)
             if submitted:
                 config['streamlit_port'] = new_port
-                save_config(config)
-                set_feedback(_("Port updated to {port}. Please restart Streamlit.").format(port=new_port))
+                if save_config(config):
+                    set_feedback(_("Port updated to {port}. Please restart Streamlit.").format(port=new_port))
                 st.rerun()
 
     with _settings_section("email", _("Email Settings")):
@@ -3852,8 +3954,8 @@ def view_settings():
                     "use_ssl": use_ssl,
                     "enabled": enabled
                 }
-                save_config(config)
-                set_feedback(_("Email settings saved."))
+                if save_config(config):
+                    set_feedback(_("Email settings saved."))
                 st.rerun()
 
     with _settings_section("css", _("Change CSS Style")):
@@ -3884,8 +3986,8 @@ def view_settings():
 
             if submitted:
                 config['css_file'] = selected_css
-                save_config(config)
-                set_feedback(_("CSS style updated. Please restart the application for the changes to take effect."))
+                if save_config(config):
+                    set_feedback(_("CSS style updated. Please restart the application for the changes to take effect."))
                 st.rerun()
 
     with _settings_section("view_mode", _("Change View Mode")):
@@ -3908,8 +4010,8 @@ def view_settings():
             if submitted:
                 new_mode = mode_keys[mode_labels.index(selected_label)]
                 config['view_mode'] = new_mode
-                save_config(config)
-                set_feedback(_("View mode updated. Please restart the application for the changes to take effect."))
+                if save_config(config):
+                    set_feedback(_("View mode updated. Please restart the application for the changes to take effect."))
                 st.rerun()
 
     with _settings_section("project_groups", _("Project Groups")):
@@ -3933,8 +4035,8 @@ def view_settings():
             submitted = st.form_submit_button(_("Save"), use_container_width=True)
             if submitted:
                 config['collapse_groups'] = {'enabled': enabled, 'above': int(above)}
-                save_config(config)
-                set_feedback(_("Project group settings saved."))
+                if save_config(config):
+                    set_feedback(_("Project group settings saved."))
                 st.rerun()
 
     with _settings_section("long_lists", _("Long Lists")):
@@ -3955,8 +4057,8 @@ def view_settings():
             submitted = st.form_submit_button(_("Save"), use_container_width=True)
             if submitted:
                 config['list_rows'] = int(rows)
-                save_config(config)
-                set_feedback(_("List settings saved."))
+                if save_config(config):
+                    set_feedback(_("List settings saved."))
                 st.rerun()
 
     with _settings_section("mcp", _("MCP Server Settings")):
@@ -4009,8 +4111,8 @@ def view_settings():
                 config['mcp_server_enabled'] = False if is_stdio else enabled
                 config['mcp_transport'] = selected_transport
                 config['mcp_port'] = port
-                save_config(config)
-                set_feedback(_("MCP server settings saved. Please restart the application for the changes to take effect."))
+                if save_config(config):
+                    set_feedback(_("MCP server settings saved. Please restart the application for the changes to take effect."))
                 st.rerun()
 
     with _settings_section("sync", _("Sync Server Settings")):
@@ -4072,8 +4174,8 @@ def view_settings():
                         'log_enabled': bool(sync_logging),
                     })
                     config['sync'] = saved
-                    save_config(config)
-                    set_feedback(_("Sync server settings saved."))
+                    if save_config(config):
+                        set_feedback(_("Sync server settings saved."))
                     st.rerun()
 
             st.divider()
@@ -4267,7 +4369,10 @@ def view_settings():
                         st.rerun()
 
     st.divider()
+    _settings_back_button()
 
+def _settings_back_button():
+    """Leaves the settings for the view they were opened from."""
     st.button(_("Back"), use_container_width=True, key="settings_back",
               on_click=nav_cb, args=(st.session_state.context.get('return_to', 'today_view'),))
 

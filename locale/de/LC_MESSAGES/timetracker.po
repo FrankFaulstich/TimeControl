@@ -3431,3 +3431,22 @@ msgstr "Schlüssel hinzugefügt, aber nur zum Lesen. Dieses Gerät verwendet wei
 
 msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
 msgstr "Diese Passphrase wurde für dieses Konto schon einmal verwendet. Wähle eine neue: Ein Gerät, das beide kennt, könnte nicht erkennen, welche gilt."
+
+#, python-brace-format
+msgid "The settings could not be saved: {error}"
+msgstr "Die Einstellungen konnten nicht gespeichert werden: {error}"
+
+#, python-brace-format
+msgid "The settings in {path} cannot be read, so the default settings are used: {error}"
+msgstr "Die Einstellungen in {path} können nicht gelesen werden, deshalb gelten die Standardeinstellungen: {error}"
+
+msgid "The file is left as it is, and no settings can be changed until it can be read again. Correct it, or rename it to start over with the default settings, and then start the application again. Until then, tasks may be missing here if they are kept in another file than data.json."
+msgstr "Die Datei bleibt, wie sie ist, und bis sie wieder gelesen werden kann, lassen sich keine Einstellungen ändern. Korrigiere sie, oder benenne sie um, um mit den Standardeinstellungen neu zu beginnen, und starte die Anwendung danach neu. Bis dahin fehlen hier möglicherweise Aufgaben, wenn sie in einer anderen Datei als data.json liegen."
+
+#, python-brace-format
+msgid "Leaving {filename} as it is, because it or its backup cannot be read: {error}"
+msgstr "{filename} bleibt, wie sie ist, weil sie oder ihre Sicherung nicht gelesen werden kann: {error}"
+
+#, python-brace-format
+msgid "The settings name {path} as the data file, but {other} is still open here. Start the application again to change over. Until then, what you enter here is kept in {other} only and is not synchronised."
+msgstr "In den Einstellungen steht {path} als Datendatei, hier ist aber noch {other} geöffnet. Starte die Anwendung neu, um zu wechseln. Bis dahin steht alles, was du hier eingibst, nur in {other} und wird nicht synchronisiert."

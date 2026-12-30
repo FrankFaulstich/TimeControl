@@ -3523,3 +3523,22 @@ msgstr "Clé ajoutée, mais seulement pour la lecture. Cet appareil continue d'u
 
 msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
 msgstr "Cette phrase secrète a déjà été utilisée pour ce compte. Choisissez-en une nouvelle : un appareil qui connaît les deux ne pourrait pas savoir laquelle est en vigueur."
+
+#, python-brace-format
+msgid "The settings could not be saved: {error}"
+msgstr "Les paramètres n'ont pas pu être enregistrés : {error}"
+
+#, python-brace-format
+msgid "The settings in {path} cannot be read, so the default settings are used: {error}"
+msgstr "Les paramètres dans {path} ne peuvent pas être lus, les paramètres par défaut sont donc utilisés : {error}"
+
+msgid "The file is left as it is, and no settings can be changed until it can be read again. Correct it, or rename it to start over with the default settings, and then start the application again. Until then, tasks may be missing here if they are kept in another file than data.json."
+msgstr "Le fichier reste tel quel, et aucun paramètre ne peut être modifié tant qu'il ne peut pas être relu. Corrigez-le, ou renommez-le pour repartir des paramètres par défaut, puis redémarrez l'application. D'ici là, des tâches peuvent manquer ici si elles se trouvent dans un autre fichier que data.json."
+
+#, python-brace-format
+msgid "Leaving {filename} as it is, because it or its backup cannot be read: {error}"
+msgstr "{filename} reste tel quel, car ce fichier ou sa sauvegarde ne peut pas être lu : {error}"
+
+#, python-brace-format
+msgid "The settings name {path} as the data file, but {other} is still open here. Start the application again to change over. Until then, what you enter here is kept in {other} only and is not synchronised."
+msgstr "Les paramètres indiquent {path} comme fichier de données, mais {other} est encore ouvert ici. Redémarrez l'application pour changer de fichier. D'ici là, ce que vous saisissez ici n'est enregistré que dans {other} et n'est pas synchronisé."

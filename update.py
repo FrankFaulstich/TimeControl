@@ -12,6 +12,7 @@ import zipfile
 import shutil
 from packaging.version import parse as parse_version
 from i18n import _ # Import translation function
+from tt import config_file
 # The deadline every network call here runs under - see tt/deadline.py.
 # Kept under this name: tt/sync_client.py imports it from here.
 from tt.deadline import call_with_deadline as _call_with_deadline
@@ -862,6 +863,29 @@ def install_update():
             os.remove(UPDATE_ZIP_FILE)
 
 
+def _restore_config(content, path):
+    """
+    Puts config.json back as the backup has it, all of it or nothing: a
+    rollback cut short must not leave half a file (issue #724).
+
+    Only a file that can be read takes the place of one that can be read. One
+    the user still has to repair stays, and so does a good one when what the
+    backup holds is broken.
+
+    :param content: What the backup holds, as bytes.
+    :param path: Where it goes.
+    :raises OSError: if it cannot be written. The file is as it was then.
+    """
+    try:
+        config_file.read(path)
+        config_file.parse(content)
+    except config_file.ConfigUnreadable as error:
+        print(_("Leaving {filename} as it is, because it or its backup cannot be read: {error}").format(
+            filename=os.path.basename(path), error=error))
+        return
+    config_file.put_in_place(content, path)
+
+
 def restore_previous_version(rolled_back_from=None):
     """
     Restores the application to the previous version from 'prev-version.zip'.
@@ -905,6 +929,9 @@ def restore_previous_version(rolled_back_from=None):
                     continue
 
                 os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                if os.path.normpath(relative_path) == CONFIG_FILE:
+                    _restore_config(zip_ref.read(member), target_path)
+                    continue
                 with zip_ref.open(source_path) as source, open(target_path, "wb") as target:
                     shutil.copyfileobj(source, target)
 

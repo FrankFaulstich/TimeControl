@@ -27,6 +27,12 @@ File Locking
 .. automodule:: tt.filelock
    :members:
 
+The Settings File
+~~~~~~~~~~~~~~~~~
+
+.. automodule:: tt.config_file
+   :members:
+
 Network Deadlines
 ~~~~~~~~~~~~~~~~~
 

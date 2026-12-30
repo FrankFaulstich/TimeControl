@@ -11,6 +11,7 @@ import ssl
 import uuid
 import email
 from i18n import _
+from tt import config_file
 from tt.deadline import call_with_deadline
 from tt.filelock import locked, LockTimeout
 from tt.mail_body import body_of
@@ -247,16 +248,10 @@ class TimeTracker:
                           means no queue and no recording at all. Passing one
                           explicitly is what the tests do.
         """
-        config = {}
-        if os.path.exists('config.json'):
-            try:
-                with open('config.json', 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-            except (IOError, json.JSONDecodeError):
-                config = {}
+        config = config_file.read_or_defaults()
 
         if file_path is None:
-            file_path = config.get('data_file', 'data.json') if config else 'data.json'
+            file_path = config.get('data_file', 'data.json')
 
         self.file_path = file_path
         self.op_outbox = op_outbox

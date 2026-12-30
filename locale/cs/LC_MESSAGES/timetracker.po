@@ -3408,3 +3408,22 @@ msgstr "Klíč přidán, ale jen pro čtení. Toto zařízení dál používá d
 
 msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
 msgstr "Toto šifrovací heslo již bylo pro tento účet použito. Zvolte nové: zařízení, které zná obě, by nepoznalo, které platí."
+
+#, python-brace-format
+msgid "The settings could not be saved: {error}"
+msgstr "Nastavení se nepodařilo uložit: {error}"
+
+#, python-brace-format
+msgid "The settings in {path} cannot be read, so the default settings are used: {error}"
+msgstr "Nastavení v {path} nelze přečíst, proto se používá výchozí nastavení: {error}"
+
+msgid "The file is left as it is, and no settings can be changed until it can be read again. Correct it, or rename it to start over with the default settings, and then start the application again. Until then, tasks may be missing here if they are kept in another file than data.json."
+msgstr "Soubor zůstává, jak je, a dokud ho nebude možné znovu přečíst, nelze nastavení měnit. Opravte ho, nebo ho přejmenujte a začněte znovu s výchozím nastavením, a potom aplikaci restartujte. Do té doby zde mohou chybět úkoly, pokud jsou uložené v jiném souboru než data.json."
+
+#, python-brace-format
+msgid "Leaving {filename} as it is, because it or its backup cannot be read: {error}"
+msgstr "Soubor {filename} zůstává, jak je, protože tento soubor nebo jeho zálohu nelze přečíst: {error}"
+
+#, python-brace-format
+msgid "The settings name {path} as the data file, but {other} is still open here. Start the application again to change over. Until then, what you enter here is kept in {other} only and is not synchronised."
+msgstr "V nastavení je jako datový soubor uveden {path}, ale zde je stále otevřen {other}. Chcete-li přejít na nový soubor, restartujte aplikaci. Do té doby se vše, co zde zadáte, ukládá jen do {other} a nesynchronizuje se."
