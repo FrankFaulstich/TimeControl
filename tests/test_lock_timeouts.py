@@ -210,12 +210,12 @@ class TestTheInterface(unittest.TestCase):
         with mock.patch.object(TimeTracker, 'set_today_flag_for_due_tasks',
                                side_effect=LockTimeout('busy')):
             self._run()
-        self.assertTrue(self.app.session_state.today_flags_due)
+        self.assertNotIn('today_flags_set_on', self.app.session_state)
         with mock.patch.object(TimeTracker, 'set_today_flag_for_due_tasks') as flags:
             self._run()
             self._run()
         self.assertEqual(flags.call_count, 1)
-        self.assertFalse(self.app.session_state.today_flags_due)
+        self.assertIn('today_flags_set_on', self.app.session_state)
 
 
 if __name__ == '__main__':

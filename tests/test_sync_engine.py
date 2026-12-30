@@ -12,6 +12,7 @@ import unittest.mock
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from tt import sync_client, sync_engine
+from tt.filelock import LockTimeout, locked
 from tt.sync_outbox import Outbox
 from tt.TimeTracker import TimeTracker
 
@@ -1518,14 +1519,14 @@ class TestWhenTheDiskItselfMisbehaves(EngineTestCase):
     def test_applying_steps_aside_when_the_inbox_is_held(self):
         """
         Another process is mid-write. Waiting would stall the redraw, so this
-        leaves the records where they are and picks them up next time.
+        leaves the records where they are and picks them up next time. Told
+        apart from having nothing to do: the document is not up to date yet.
         """
-        from tt.filelock import locked
         self.server.add_foreign('project.create', uid=P1, f={'name': 'Remote'})
         sync_engine.run_cycle(self.outbox)
 
         with locked(sync_engine._inbox_lock_path()):
-            self.assertIsNone(sync_engine.apply_pending(self.tracker))
+            self.assertRaises(LockTimeout, sync_engine.apply_pending, self.tracker)
 
         self.assertEqual(len(sync_engine.read_inbox()), 1,
                          "the records were consumed without being applied")
@@ -2649,13 +2650,24 @@ class TestOneSequenceForEveryEntryPoint(unittest.TestCase):
 
         self.ensure_started.assert_called_once_with(self.config)
 
+    def test_a_snapshot_is_offered_unless_the_caller_says_otherwise(self):
+        """
+        The servers do not say so. Only the interface does, in the one run a
+        day in which it marks the tasks due today.
+        """
+        with unittest.mock.patch.object(sync_engine, 'offer_snapshot') as staging:
+            sync_engine.bring_up_to_date(self.tracker, self.config, snapshot=False)
+            staging.assert_not_called()
+            sync_engine.bring_up_to_date(self.tracker, self.config)
+            staging.assert_called_once_with(self.tracker)
+
     def test_synchronisation_switched_off_is_left_alone(self):
         self.tracker.op_outbox = None
 
         switched_off = {'sync': {'enabled': False}}
         outcome = sync_engine.bring_up_to_date(self.tracker, switched_off)
 
-        self.assertEqual(outcome, {'applied': None, 'save_error': None})
+        self.assertEqual(outcome, {'applied': None, 'save_error': None, 'busy': False})
         # Still called, and that matters: this is the call that stops a worker
         # left running from before the setting was turned off.
         self.ensure_started.assert_called_once_with(switched_off)
@@ -2677,6 +2689,35 @@ class TestOneSequenceForEveryEntryPoint(unittest.TestCase):
         self.assertIsNone(outcome['applied'])
         self.assertTrue(sync_engine.read_inbox(), "nothing may be consumed when the save failed")
 
+    def test_a_file_held_by_another_writer_is_reported_as_busy(self):
+        """
+        No error, and nothing to tell the user. But the interface must not
+        mark the tasks due today by dates that are about to change (issue
+        #722), whichever of the files it was.
+        """
+        sync_engine._append_inbox({'base_seq': 4, 'ops': [
+            {'s': 4, 'op': 'project.create', 'uid': P1, 'f': {'name': 'Remote'}}]})
+
+        for held in (self.tracker._lock_path(), sync_engine._inbox_lock_path()):
+            with self.subTest(file=os.path.basename(held)):
+                with locked(held), \
+                        unittest.mock.patch.object(TimeTracker, 'SAVE_LOCK_TIMEOUT', 0.05), \
+                        unittest.mock.patch.object(
+                            sync_engine, 'locked',
+                            lambda path, timeout=0.05: locked(path, timeout)):
+                    outcome = sync_engine.bring_up_to_date(self.tracker, self.config)
+                self.assertEqual(outcome,
+                                 {'applied': None, 'save_error': None, 'busy': True})
+                self.assertTrue(sync_engine.read_inbox(), "it is still to be applied")
+
+        with unittest.mock.patch.object(sync_engine, 'align_cursor',
+                                        side_effect=LockTimeout('busy')):
+            self.assertTrue(
+                sync_engine.bring_up_to_date(self.tracker, self.config)['busy'])
+
+        outcome = sync_engine.bring_up_to_date(self.tracker, self.config)
+        self.assertEqual((outcome['applied']['applied'], outcome['busy']), (1, False))
+
     def test_nothing_about_it_can_break_the_caller(self):
         """
         Synchronisation is an optional extra. Whatever goes wrong inside it,
@@ -2686,7 +2727,7 @@ class TestOneSequenceForEveryEntryPoint(unittest.TestCase):
                                         side_effect=RuntimeError('something unforeseen')):
             outcome = sync_engine.bring_up_to_date(self.tracker, self.config)
 
-        self.assertEqual(outcome, {'applied': None, 'save_error': None})
+        self.assertEqual(outcome, {'applied': None, 'save_error': None, 'busy': False})
 
     def test_it_prints_nothing(self):
         """

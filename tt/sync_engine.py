@@ -2048,6 +2048,9 @@ def apply_pending(tracker):
     :raises OSError: if the document cannot be saved. Nothing is consumed in
                      that case, so the next call tries again - which is why
                      the caller must not simply swallow it.
+    :raises LockTimeout: if another writer held the document, the inbox or
+                     the queue for too long. The next call tries again here
+                     as well.
     :return: A summary dict, or None when there was nothing to do.
     """
     join = read_state().get('join')
@@ -2146,7 +2149,7 @@ def apply_pending(tracker):
                     'marks': _marked(state, tracker, reached)}, required=True)
                 if settled:
                     outbox.drop(settled)
-    except (LockTimeout, _NotNow):
+    except _NotNow:
         return None
 
     sync_log.log('applied', ops=report.applied, ignored=report.ignored,
@@ -2573,6 +2576,7 @@ def _apply_join(tracker):
     as long as data.json cannot be written.
 
     :raises OSError: if the document or the copy of it cannot be saved.
+    :raises LockTimeout: as apply_pending() does.
     """
     outbox = tracker.op_outbox or Outbox()
     try:
@@ -2703,7 +2707,7 @@ def _apply_join(tracker):
                     'replaced': (state.get('replaced') or [])
                                 + ([join['replaced']] if join.get('replaced') else []),
                 }, required=True)
-    except (LockTimeout, _NotNow):
+    except _NotNow:
         return None
 
     discarded = len(join.get('lost') or ())
@@ -2897,7 +2901,7 @@ def offer_snapshot(tracker):
     return base
 
 
-def bring_up_to_date(tracker, config):
+def bring_up_to_date(tracker, config, snapshot=True):
     """
     Everything one entry point has to do about synchronisation, in order.
 
@@ -2928,10 +2932,16 @@ def bring_up_to_date(tracker, config):
                    ensure_started() takes no config to mean "leave the worker
                    as it is", and would then start one for an installation
                    that has synchronisation switched off.
+    :param snapshot: False when the caller is about to change the document
+                     itself. A snapshot staged now would be out of date by
+                     the time the worker sends it, and the next one is only
+                     tried SNAPSHOT_RETRY_SECONDS later.
     :return: {'applied': the apply_pending summary or None,
-              'save_error': why incoming changes could not be saved, or None}
+              'save_error': why incoming changes could not be saved, or None,
+              'busy': whether another writer held a file for too long, and
+              something was left for the next call}
     """
-    outcome = {'applied': None, 'save_error': None}
+    outcome = {'applied': None, 'save_error': None, 'busy': False}
     try:
         sync_log.configure(config)
         was_on = tracker.op_outbox is None and _was_switched_on()
@@ -2958,7 +2968,12 @@ def bring_up_to_date(tracker, config):
             return outcome
         if outcome['applied'] and outcome['applied'].get('offered'):
             nudge()         # do not wait out the interval to send it
-        offer_snapshot(tracker)
+        if snapshot:
+            offer_snapshot(tracker)
+    except LockTimeout:
+        # No fault, and nothing is lost. But the document may be without what
+        # has arrived, and a caller about to change it has to know.
+        outcome['busy'] = True
     except Exception:
         pass
     return outcome
