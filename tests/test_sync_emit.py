@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -364,6 +365,36 @@ class TestTheDailyTodaySweeps(unittest.TestCase):
         self.tracker.set_today_flag_for_due_tasks()
 
         self.assertEqual([o['f'] for o in self.outbox.of('task.set')], [{'today': True}])
+
+    def test_marks_that_cannot_be_saved_are_reported_once(self):
+        """
+        Not once more with every try: the interface makes one at each run
+        (issue #722), and each report would put back a mark that somebody
+        took off on another machine.
+        """
+        self.tracker.add_main_project("P")
+        self.tracker.add_task("P", "DueToday", due_date=self.today_str())
+        self.outbox.reset()
+
+        with mock.patch.object(self.tracker, '_replace_when_windows_lets_go',
+                               side_effect=PermissionError('in use')):
+            for _ in range(3):
+                self.assertRaises(PermissionError, self.tracker.set_today_flag_for_due_tasks)
+        self.assertEqual(len(self.outbox.of('task.set')), 1)
+
+        # Reported again with the marks that are saved, whatever has happened
+        # to the task in the meantime.
+        self.assertTrue(self.tracker.set_today_flag_for_due_tasks())
+        self.assertEqual(len(self.outbox.of('task.set')), 2)
+        self.assertTrue(TimeTracker(file_path=TEST_FILE_PATH, op_outbox=self.outbox)
+                        .data['projects'][0]['tasks'][0]['today'])
+
+        # And from then on the file is written once for them, as before.
+        self.tracker.add_task("P", "AlsoDueToday", due_date=self.today_str())
+        with mock.patch.object(self.tracker, '_save_data',
+                               side_effect=self.tracker._save_data) as saving:
+            self.assertTrue(self.tracker.set_today_flag_for_due_tasks())
+        saving.assert_called_once_with()
 
     def test_a_sweep_with_nothing_to_do_stays_silent(self):
         """

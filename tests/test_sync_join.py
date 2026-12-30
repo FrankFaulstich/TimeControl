@@ -1014,7 +1014,8 @@ class TestSwitchedOffAndOnAgain(JoinTestCase):
         self.a.switch(True)
         self.a.cycle()
         with mock.patch.object(Outbox, 'extend', side_effect=LockTimeout('busy')):
-            self.assertIsNone(self.a.redraw()['applied'])
+            self.assertEqual(self.a.redraw(),
+                             {'applied': None, 'save_error': None, 'busy': True})
         self.assertEqual(self.a.redraw()['applied']['discarded_time'], 1)
 
     def test_the_end_of_a_session_goes_before_what_is_new(self):

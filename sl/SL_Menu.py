@@ -437,9 +437,6 @@ render_icon_button_css()
 if 'tracker' not in st.session_state:
     st.session_state.tracker = TimeTracker()
     st.session_state.tracker.initialize_dependencies()
-    # The 'today' flag for tasks due today, once per session - below, so a
-    # data file another program is saving just now does not fail the start.
-    st.session_state.today_flags_due = True
     st.session_state.update_check = {'available': False}
 else:
     # Checked against the disk on every rerun (i.e. on every click/navigation),
@@ -463,16 +460,6 @@ else:
     except (json.JSONDecodeError, OSError, LockTimeout):
         pass
 
-# Set 'today' flag for tasks due today. A data file another program holds
-# just now (issue #654) is no reason to fail the start: the next run tries
-# again, until it has been done once.
-if st.session_state.get('today_flags_due'):
-    try:
-        st.session_state.tracker.set_today_flag_for_due_tasks()
-        st.session_state.today_flags_due = False
-    except LockTimeout:
-        pass
-
 # Out of the sight of the collection Streamlit runs after every run, once it
 # has been read (issue #642). Here rather than at the end, so that this run's
 # collection already skips it - and a document read later in a run, by a
@@ -481,6 +468,12 @@ freeze_after_read(st.session_state.tracker)
 
 if 'menu' not in st.session_state:
     st.session_state.menu = 'today_view'
+
+# Whether this run has to mark the tasks due today - see below, after
+# synchronisation. The date is read once, here, so that a midnight on the
+# way there is not missed.
+_today = date.today()
+_marks_due = st.session_state.get('today_flags_set_on') != _today
 
 # --- Synchronisation ---
 #
@@ -514,8 +507,11 @@ if SYNC_AVAILABLE:
             st.session_state.pop('sync_discarded', None)
 
         # The same sequence the MCP, REST and SOAP servers run; only what is
-        # done with the outcome differs, and that part is below.
-        _sync = sync_engine.bring_up_to_date(st.session_state.tracker, config)
+        # done with the outcome differs, and that part is below. No snapshot
+        # in a run that marks the tasks due today: the marks are made after
+        # it, and would leave it out of date before it was sent.
+        _sync = sync_engine.bring_up_to_date(st.session_state.tracker, config,
+                                             snapshot=not _marks_due)
         if _sync['save_error']:
             # Staying silent would show the incoming changes on screen as
             # though they had been saved, and they would vanish at the next
@@ -527,6 +523,11 @@ if SYNC_AVAILABLE:
                 st.session_state['sync_discarded'] = (
                     st.session_state.get('sync_discarded', 0)
                     + _sync['applied']['discarded_time'])
+
+        if _sync['save_error'] or _sync['busy']:
+            # Something that arrived may still be missing from the document,
+            # and the marks for today go by what it says.
+            _marks_due = False
 
         # What the automatic refresh compares with on its next tick, noted
         # now that this run has applied what there was (issue #643).
@@ -541,6 +542,26 @@ if SYNC_AVAILABLE:
     except Exception:
         # Synchronisation is an optional extra. Nothing about it may stop the
         # application from starting or a view from drawing.
+        pass
+
+# The 'today' flag for the tasks due today: once a day, at the first run of
+# a session on that day. Once per session was not enough (issue #722): one
+# left open past midnight never marked the new day's tasks. And no more than
+# once, so that a session does not put back a mark taken off by hand that day.
+#
+# After synchronisation has applied what arrived, because a task put off on
+# another machine the evening before would otherwise be marked by its old
+# date - and the mark be sent to every machine. So not in a run that could
+# not apply or save what arrived, either: _marks_due is False then.
+#
+# A data file that another program holds just now (issue #654), or that
+# cannot be read or written, is no reason to fail the run here: the next one
+# tries again.
+if _marks_due:
+    try:
+        st.session_state.tracker.set_today_flag_for_due_tasks()
+        st.session_state.today_flags_set_on = _today
+    except (json.JSONDecodeError, OSError, LockTimeout):
         pass
 
 # Whether there is a new release, as far as is known. This used to ask GitHub

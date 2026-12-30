@@ -283,6 +283,10 @@ class TimeTracker:
         # freezes each new one for the garbage collector - see tt/gc_freeze.py.
         self.read_count = 0
 
+        # Whether the last marks for today could not be saved - see
+        # _set_today_flags().
+        self._marks_unsaved = False
+
         # Held while the document in this object is read in or changed: by
         # reload_data(), exclusive() and the Today sweeps. One object can be
         # in use by two threads at once. Streamlit answers a click during a
@@ -1715,15 +1719,27 @@ class TimeTracker:
 
     @_exclusive
     def _set_today_flags(self):
-        """set_today_flag_for_due_tasks() once it has found something to do."""
-        changed = False
-        for task in list(self._unmarked_current_tasks()):
+        """
+        set_today_flag_for_due_tasks() once it has found something to do.
+
+        The marks are queued for the server before they are saved, as every
+        change is, and the interface tries again at each run for as long as
+        they cannot be saved. So after a failure the file is written once as
+        it is, and only if that works are they made again. Otherwise each try
+        would send them anew, over a mark taken off on another machine.
+        """
+        tasks = list(self._unmarked_current_tasks())
+        if not tasks:
+            return False
+        if self._marks_unsaved:
+            self._save_data()
+        self._marks_unsaved = True
+        for task in tasks:
             task['today'] = True
             self._emit('task.set', uid=task.get("uid"), f={'today': True})
-            changed = True
-        if changed:
-            self._save_data()
-        return changed
+        self._save_data()
+        self._marks_unsaved = False
+        return True
 
     @staticmethod
     def _is_current(task, today_str):
