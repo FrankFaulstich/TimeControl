@@ -45,17 +45,29 @@ nothing, and it saves inventing a way to carry it.
 
 The parameters travel with it. Raising the work factor later would otherwise
 strand every key derived before the change, with no way to tell why.
+
+WHY A TYPED PASSPHRASE HAS TO WAIT
+----------------------------------
+Every passphrase gives a valid key, the mistyped one too. Sealing with that
+one stops every other device at the first thing it sends (issue #721). So
+unlock() only puts the key aside, where nothing seals with it, and
+sync_engine tries it on what the server holds before settle() puts it into
+use. Kept on disk rather than in memory, because the server may be out of
+reach for as long as it likes.
 """
 
 import os
 
 from tt import sync_client, sync_crypto
+from tt.filelock import locked
 
 # What status() can report.
 OFF = 'off'                     # not switched on; send and accept plain text
 READY = 'ready'                 # switched on and this machine holds the key
 LOCKED = 'locked'               # switched on, but the passphrase has not been
                                 # entered on this machine yet
+UNCHECKED = 'unchecked'         # entered, but not tried on what the server
+                                # holds yet: nothing may be sealed with it
 STALE = 'stale'                 # the stored key belongs to another salt or
                                 # another account than the settings now name
 NO_SALT = 'no_salt'             # switched on with nothing to derive from
@@ -65,14 +77,19 @@ NOT_SIGNED_IN = 'not_signed_in'  # the account names the ciphertext; without it
 # All of them, named as a group so that the settings screen can be held to
 # covering every one. A state nothing draws is a machine that has quietly
 # stopped synchronising with nothing on screen to say why - and each of these
-# is cleared by the user doing something, so there is always something to say.
-STATES = (OFF, READY, LOCKED, STALE, NO_SALT, NOT_SIGNED_IN)
+# is cleared by the user doing something, or for UNCHECKED by the server being
+# reached, so there is always something to say.
+STATES = (OFF, READY, LOCKED, UNCHECKED, STALE, NO_SALT, NOT_SIGNED_IN)
 
 KEY_FILE_VERSION = 1
 
 
 def _key_path():
     return os.path.join(sync_client.config_dir(), 'sync_key.json')
+
+
+def _lock_path():
+    return os.path.join(sync_client.config_dir(), 'sync_key.lock')
 
 
 def settings(config):
@@ -170,30 +187,117 @@ def _remember(key, salt, params, account):
     The current key is also written at the top level under 'key' and 'key_id'.
     That is where a single-key file had it, so a build from before the ring
     existed still finds what it needs rather than declaring the file damaged.
+
+    A key that is waiting goes: this one is known to be right.
     """
-    held = stored() or {}
-    earlier = [k for k in (held.get('previous') or []) if isinstance(k, dict)]
+    with locked(_lock_path()):
+        _write_current(stored() or {}, key, salt.hex(), params, account)
 
-    was = held.get('key')
-    if isinstance(was, str) and was and was != key.hex():
-        earlier.insert(0, {'key': was, 'key_id': held.get('key_id')})
 
-    fresh, seen = [], {key.hex()}
-    for entry in earlier:
-        raw = entry.get('key')
-        if isinstance(raw, str) and raw and raw not in seen:
-            seen.add(raw)
-            fresh.append({'key': raw, 'key_id': entry.get('key_id')})
-
+def _write_current(held, key, salt, params, account):
+    """_remember() for a caller that holds the lock."""
     sync_client._write_private(_key_path(), {
         'version': KEY_FILE_VERSION,
         'key': key.hex(),
         'key_id': sync_crypto.key_id(key),
-        'previous': fresh,
-        'salt': salt.hex(),
+        'previous': [entry for entry in _entries(held) if entry['key'] != key.hex()],
+        'salt': salt,
         'account': account,
         'n': params['n'], 'r': params['r'], 'p': params['p'],
     })
+
+
+def _entries(record):
+    """
+    The keys in a record, current one first, each once and with the salt it
+    was derived from: None for an earlier one that a version before issue #721
+    put there, which did not note it.
+    """
+    out, seen = [], set()
+    for entry in [record] + list(record.get('previous') or []):
+        raw = entry.get('key') if isinstance(entry, dict) else None
+        if isinstance(raw, str) and raw and raw not in seen:
+            seen.add(raw)
+            out.append({'key': raw, 'key_id': entry.get('key_id'),
+                        'salt': entry.get('salt')})
+    return out
+
+
+def _key_bytes(raw):
+    """A key as it is written in the file, or None if it is not one."""
+    try:
+        key = bytes.fromhex(raw)
+    except (TypeError, ValueError):
+        return None
+    return key if len(key) == sync_crypto.KEY_BYTES else None
+
+
+def waiting(config):
+    """
+    The key that was typed and not tried on the server's data yet, or None.
+
+    None also for one that belongs to another salt or account than the
+    settings name now, as with the current key.
+    """
+    return _waiting_in(stored() or {}, salt_of(config), account_context())
+
+
+def _waiting_in(record, salt, account):
+    entry = record.get('waiting')
+    if (salt is None or not isinstance(entry, dict) or entry.get('salt') != salt.hex()
+            or entry.get('account') != account):
+        return None
+    return _key_bytes(entry.get('key'))
+
+
+def held(config):
+    """
+    The keys in use on this machine, whatever they were made for.
+
+    :return: (key, whether it was derived from the salt in these settings) for
+             each, the current one first. None where the file does not say.
+    :rtype: list
+    """
+    salt = salt_of(config)
+    out = [(_key_bytes(entry['key']),
+            None if entry['salt'] is None
+            else salt is not None and entry['salt'] == salt.hex())
+           for entry in _entries(stored() or {})]
+    return [(key, ours) for key, ours in out if key is not None]
+
+
+def settle(key, opens, seals):
+    """
+    Puts the key that was waiting into use, or drops it.
+
+    :param key: The one that was tried.
+    :param opens: Whether it is of any use here. If not, it goes.
+    :param seals: Whether it is the account's, and seals from now on. If not,
+                  it is kept beside the one in use, for reading.
+    :return: False when that one is not waiting any more: another was typed
+             meanwhile, or it was forgotten. Nothing has changed then.
+    :rtype: bool
+    """
+    with locked(_lock_path()):
+        record = stored() or {}
+        entry = record.pop('waiting', None)
+        if not isinstance(entry, dict) or entry.get('key') != key.hex():
+            return False
+        if opens and (seals or not record.get('key')):
+            _write_current(record, key, entry['salt'], entry, entry['account'])
+        elif opens:
+            record['previous'] = [other for other in _entries(record)[1:]
+                                  if other['key'] != key.hex()]
+            if record['key'] != key.hex():
+                record['previous'].insert(0, {
+                    'key': key.hex(), 'key_id': entry.get('key_id'),
+                    'salt': entry['salt']})
+            sync_client._write_private(_key_path(), record)
+        elif record.get('key'):
+            sync_client._write_private(_key_path(), record)
+        else:
+            os.remove(_key_path())
+        return True
 
 
 def forget_key():
@@ -204,10 +308,11 @@ def forget_key():
     undone from here: operations already sealed with it stay on the server,
     and without the key or the passphrase there is no way back to them.
     """
-    try:
-        os.remove(_key_path())
-    except OSError:
-        pass
+    with locked(_lock_path()):
+        try:
+            os.remove(_key_path())
+        except OSError:
+            pass
 
 
 def status(config):
@@ -233,6 +338,12 @@ def status(config):
     record = stored()
     if not record:
         return LOCKED, None
+    # Before the key already in use, if there is one. Typing another means
+    # that one is in doubt.
+    if _waiting_in(record, salt, account) is not None:
+        return UNCHECKED, None
+    if 'key' not in record and 'waiting' in record:
+        return LOCKED, None         # typed for another salt or account
 
     # A key derived from a different salt, or for a different account, would
     # produce ciphertext the other machines cannot read - and would fail to
@@ -243,13 +354,8 @@ def status(config):
     if record.get('version') != KEY_FILE_VERSION:
         return STALE, None
 
-    try:
-        key = bytes.fromhex(record.get('key') or '')
-    except ValueError:
-        return STALE, None
-    if len(key) != sync_crypto.KEY_BYTES:
-        return STALE, None
-    return READY, key
+    key = _key_bytes(record.get('key'))
+    return (STALE, None) if key is None else (READY, key)
 
 
 def _with_e2ee(config, block):
@@ -274,21 +380,9 @@ def keyring(config):
              there is nothing to open with and nothing to say about it here.
     :rtype: list
     """
-    state, current = status(config)
-    if state != READY:
+    if status(config)[0] != READY:
         return []
-
-    ring = [current]
-    seen = {current}
-    for entry in (stored() or {}).get('previous') or []:
-        try:
-            key = bytes.fromhex((entry or {}).get('key') or '')
-        except ValueError:
-            continue
-        if len(key) == sync_crypto.KEY_BYTES and key not in seen:
-            seen.add(key)
-            ring.append(key)
-    return ring
+    return [key for key, _ours in held(config)]
 
 
 def holds_key_named(config, named):
@@ -374,14 +468,16 @@ def is_set_up(config):
 
 def unlock(config, passphrase):
     """
-    Derives this machine's key from a passphrase for an account already set up.
+    Derives this machine's key from a passphrase for an account already set up,
+    and puts it aside.
 
-    Used on the second machine, and after a STALE record. The salt comes from
-    the configuration, so the same passphrase gives the same key as elsewhere
-    - and a mistyped one gives a different key, which is what the fingerprint
-    shown beside this is for.
+    Used on the second machine, after a STALE record, and when the passphrase
+    was changed elsewhere. The salt comes from the configuration, so the same
+    passphrase gives the same key as elsewhere, and a mistyped one a different
+    key. Which of the two this is cannot be told here, so nothing is sealed
+    with it before sync_engine has tried it on what the server holds.
 
-    :return: The resulting state: READY, or the reason it is not.
+    :return: The resulting state: UNCHECKED, or the reason it is not.
     :rtype: str
     """
     if not is_enabled(config):
@@ -392,13 +488,16 @@ def unlock(config, passphrase):
     account = account_context()
     if account is None:
         return NOT_SIGNED_IN
-    if not passphrase:
-        raise sync_crypto.SealError("the passphrase is empty")
 
-    params = params_of(config)
-    key = sync_crypto.derive_key(passphrase, salt, **params)
-    _remember(key, salt, params, account)
-    return READY
+    key = derive(config, passphrase)
+    with locked(_lock_path()):
+        record = stored() or {}
+        record.setdefault('version', KEY_FILE_VERSION)
+        record['waiting'] = {
+            'key': key.hex(), 'key_id': sync_crypto.key_id(key),
+            'salt': salt.hex(), 'account': account, **params_of(config)}
+        sync_client._write_private(_key_path(), record)
+    return UNCHECKED
 
 
 def derive(config, passphrase):
@@ -467,7 +566,11 @@ def fingerprint_of(config):
 
     Shown in the settings so that two machines can be compared by eye: the
     same passphrase and salt give the same fingerprint, and a typing mistake
-    gives a different one before anything has been synchronised.
+    gives a different one before anything has been synchronised. That of a key
+    still waiting is shown as well: until the server can be asked, comparing
+    it is the only check there is.
     """
     state, key = status(config)
-    return sync_crypto.fingerprint(key) if state == READY else None
+    if state == UNCHECKED:
+        key = waiting(config)
+    return sync_crypto.fingerprint(key) if key is not None else None

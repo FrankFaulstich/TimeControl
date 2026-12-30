@@ -3377,3 +3377,34 @@ msgstr "Synchronizační soubory na tomto počítači byly obsazené. Za několi
 
 msgid "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."
 msgstr "Tento účet je již šifrovaný, ale toto zařízení nemá jeho nastavení. Nic se neodesílá; změny provedené zde zůstanou zachovány, dokud se zařízení nebude moci zapojit. Zkopírujte config.json ze zařízení, na kterém je šifrování zapnuté – obsahuje sůl – a spusťte aplikaci znovu. Poté zde zadejte stejné šifrovací heslo."
+
+msgid "This passphrase does not open the encrypted data on the server, so it was not kept and nothing was sent with it. Check it and enter it again in the settings."
+msgstr "Toto šifrovací heslo neotevře šifrovaná data na serveru. Proto nebylo uloženo a nic s ním nebylo odesláno. Zkontrolujte je a zadejte je znovu v nastavení."
+
+msgid "The passphrase entered on this device has not been compared with the server yet. Nothing is sent until that has happened."
+msgstr "Šifrovací heslo zadané na tomto zařízení zatím nebylo porovnáno se serverem. Do té doby se nic neodesílá."
+
+msgid "The passphrase entered here could not be compared with the encrypted data on the server yet. Nothing is sent until that has happened. It is tried again with every synchronisation."
+msgstr "Zde zadané šifrovací heslo se zatím nepodařilo porovnat s šifrovanými daty na serveru. Do té doby se nic neodesílá. Při každé synchronizaci se to zkusí znovu."
+
+msgid "Key stored. It opens the encrypted data on the server."
+msgstr "Klíč uložen. Otevírá šifrovaná data na serveru."
+
+msgid "Comparing the passphrase with the server..."
+msgstr "Porovnávání šifrovacího hesla se serverem..."
+
+#, python-brace-format
+msgid "The passphrase could not be compared with the encrypted data on the server yet, and nothing is sent until that has happened. The reason: {reason}"
+msgstr "Šifrovací heslo se zatím nepodařilo porovnat s šifrovanými daty na serveru a do té doby se nic neodesílá. Důvod: {reason}"
+
+msgid "The server already holds a summary of exactly this state, so the passphrase has not been changed. Change something on this device, for example the note of a task, let it synchronise and try again."
+msgstr "Server již má souhrn přesně tohoto stavu, proto šifrovací heslo nebylo změněno. Změňte na tomto zařízení něco, například poznámku úkolu, nechte je synchronizovat a zkuste to znovu."
+
+msgid "This device already has that passphrase. What it cannot read was sealed with another one, perhaps mistyped on another device."
+msgstr "Toto zařízení již toto šifrovací heslo má. To, co nemůže přečíst, bylo zašifrováno jiným heslem, možná zadaným s překlepem na jiném zařízení."
+
+msgid "Key added, but only for reading. This device goes on using the passphrase it had. If that one was mistyped or is out of date, set a new one for all devices with \"Change the passphrase\"."
+msgstr "Klíč přidán, ale jen pro čtení. Toto zařízení dál používá dosavadní šifrovací heslo. Pokud v něm byl překlep nebo je zastaralé, nastavte pomocí „Změnit šifrovací heslo“ nové pro všechna zařízení."
+
+msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
+msgstr "Toto šifrovací heslo již bylo pro tento účet použito. Zvolte nové: zařízení, které zná obě, by nepoznalo, které platí."

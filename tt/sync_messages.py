@@ -117,6 +117,13 @@ def _messages():
         'e2ee_locked': _("End-to-end encryption is switched on for this account, but "
                          "this device does not have the key yet. Enter the passphrase "
                          "in the settings."),
+        'e2ee_wrong_passphrase': _("This passphrase does not open the encrypted data on "
+                                   "the server, so it was not kept and nothing was "
+                                   "sent with it. Check it and enter it again in the "
+                                   "settings."),
+        'e2ee_unchecked': _("The passphrase entered on this device has not been "
+                            "compared with the server yet. Nothing is sent until "
+                            "that has happened."),
         'e2ee_stale': _("The stored key does not belong to these settings - the salt "
                         "or the account has changed since it was made. Enter the "
                         "passphrase again in the settings."),
@@ -149,6 +156,18 @@ def _messages():
                            "passphrase can be changed, because the change is only "
                            "complete once the server has accepted a document sealed "
                            "with the new one. Let it synchronise and try again."),
+        # The same from the server's side: another device has sent something.
+        'not_at_head': _("This device has to be fully synchronised before the "
+                         "passphrase can be changed, because the change is only "
+                         "complete once the server has accepted a document sealed "
+                         "with the new one. Let it synchronise and try again."),
+        'passphrase_used_before': _("This passphrase has been used for this account "
+                                    "before. Choose a new one: a device that knows "
+                                    "both could not tell which one applies."),
+        'not_newer': _("The server already holds a summary of exactly this state, so "
+                       "the passphrase has not been changed. Change something on this "
+                       "device, for example the note of a task, let it synchronise "
+                       "and try again."),
         'passphrase_unchanged': _("That is the passphrase this account already uses."),
         'no_passphrase': _("Please enter a passphrase."),
         'nothing_to_seal': _("There is nothing to seal yet. Create a project first."),

@@ -3400,3 +3400,34 @@ msgstr "Die Synchronisationsdateien auf diesem Computer waren belegt. Es wird in
 
 msgid "This account is already encrypted, but this device does not have its settings. Nothing is being sent; changes made here are kept until it can join in. Copy config.json from a device where encryption is on - it carries the salt - and start the app again. Then enter the same passphrase here."
 msgstr "Dieses Konto ist bereits verschlüsselt, aber diesem Gerät fehlen die Einstellungen dazu. Es wird nichts gesendet; Änderungen von hier bleiben erhalten, bis das Gerät mitmachen kann. Kopiere die config.json von einem Gerät, auf dem die Verschlüsselung eingeschaltet ist – sie enthält das Salz – und starte die App neu. Gib dann hier dieselbe Passphrase ein."
+
+msgid "This passphrase does not open the encrypted data on the server, so it was not kept and nothing was sent with it. Check it and enter it again in the settings."
+msgstr "Diese Passphrase öffnet die verschlüsselten Daten auf dem Server nicht. Sie wurde deshalb nicht gespeichert, und es wurde nichts damit gesendet. Prüfe sie und gib sie in den Einstellungen erneut ein."
+
+msgid "The passphrase entered on this device has not been compared with the server yet. Nothing is sent until that has happened."
+msgstr "Die auf diesem Gerät eingegebene Passphrase wurde noch nicht an den Daten auf dem Server geprüft. Bis dahin wird nichts gesendet."
+
+msgid "The passphrase entered here could not be compared with the encrypted data on the server yet. Nothing is sent until that has happened. It is tried again with every synchronisation."
+msgstr "Die hier eingegebene Passphrase konnte noch nicht an den verschlüsselten Daten auf dem Server geprüft werden. Bis dahin wird nichts gesendet. Es wird bei jeder Synchronisierung erneut versucht."
+
+msgid "Key stored. It opens the encrypted data on the server."
+msgstr "Schlüssel gespeichert. Er öffnet die verschlüsselten Daten auf dem Server."
+
+msgid "Comparing the passphrase with the server..."
+msgstr "Passphrase wird an den Daten auf dem Server geprüft..."
+
+#, python-brace-format
+msgid "The passphrase could not be compared with the encrypted data on the server yet, and nothing is sent until that has happened. The reason: {reason}"
+msgstr "Die Passphrase konnte noch nicht an den verschlüsselten Daten auf dem Server geprüft werden, und bis dahin wird nichts gesendet. Der Grund: {reason}"
+
+msgid "The server already holds a summary of exactly this state, so the passphrase has not been changed. Change something on this device, for example the note of a task, let it synchronise and try again."
+msgstr "Der Server hat bereits eine Zusammenfassung von genau diesem Stand, deshalb wurde die Passphrase nicht geändert. Ändere etwas auf diesem Gerät, zum Beispiel die Notiz einer Aufgabe, lass es synchronisieren und versuche es erneut."
+
+msgid "This device already has that passphrase. What it cannot read was sealed with another one, perhaps mistyped on another device."
+msgstr "Dieses Gerät hat diese Passphrase bereits. Was es nicht lesen kann, wurde mit einer anderen verschlüsselt, die vielleicht auf einem anderen Gerät vertippt wurde."
+
+msgid "Key added, but only for reading. This device goes on using the passphrase it had. If that one was mistyped or is out of date, set a new one for all devices with \"Change the passphrase\"."
+msgstr "Schlüssel hinzugefügt, aber nur zum Lesen. Dieses Gerät verwendet weiter die bisherige Passphrase. Falls diese vertippt oder veraltet ist, lege mit „Passphrase ändern“ eine neue für alle Geräte fest."
+
+msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
+msgstr "Diese Passphrase wurde für dieses Konto schon einmal verwendet. Wähle eine neue: Ein Gerät, das beide kennt, könnte nicht erkennen, welche gilt."

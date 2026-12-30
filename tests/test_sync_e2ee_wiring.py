@@ -134,7 +134,7 @@ class WiringTestCase(unittest.TestCase):
 
     def hold_key(self, passphrase='gemeinsame Passphrase', salt=SALT):
         """
-        Give this machine a key the way unlock() does.
+        Give this machine a key the way settle() does.
 
         Through the real writer rather than by putting a file there, so that
         calling it twice does what changing a passphrase does - adds a key and
@@ -1542,8 +1542,9 @@ class TestChangingThePassphrase(WiringTestCase):
 
     def test_every_code_it_returns_has_something_to_say(self):
         from tt.sync_messages import sync_error_message
-        for code in ('not_caught_up', 'passphrase_unchanged', 'no_passphrase',
-                     'nothing_to_seal', 'e2ee_off', 'e2ee_locked',
+        for code in ('not_caught_up', 'not_at_head', 'not_newer',
+                     'passphrase_unchanged', 'passphrase_used_before',
+                     'no_passphrase', 'nothing_to_seal', 'e2ee_off', 'e2ee_locked',
                      'e2ee_unknown_key'):
             self.assertNotIn('Unexpected error', sync_error_message(code),
                              '%s has no explanation' % code)
