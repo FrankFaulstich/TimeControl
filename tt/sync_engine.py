@@ -2703,8 +2703,8 @@ def bring_up_to_date(tracker, config, snapshot=True):
                      tried SNAPSHOT_RETRY_SECONDS later.
     :return: {'applied': the apply_pending summary or None,
               'save_error': why incoming changes could not be saved, or None,
-              'busy': whether something was left for the next call because
-                      another writer held a file for too long}
+              'busy': whether another writer held a file for too long, and
+              something was left for the next call}
     """
     outcome = {'applied': None, 'save_error': None, 'busy': False}
     try:
