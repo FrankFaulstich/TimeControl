@@ -34,10 +34,6 @@ CODE_DIRS = ('', 'tt', 'sl')
 NOT_DOCUMENTED = {
     'tt.__init__':
         'the package marker, and empty',
-    'i18n':
-        'no public surface to document: one private initialiser and the '
-        'translation function it returns. Every module that uses it is '
-        'documented, and importing it is what those pages describe.',
     'sl.SL_Menu':
         'a Streamlit page script rather than a module. autodoc documents '
         'what it can import, and importing this one draws the interface.',

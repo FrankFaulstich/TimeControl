@@ -63,6 +63,12 @@ Pictures in the Notes
 .. automodule:: tt.note_media
    :members:
 
+Languages
+~~~~~~~~~
+
+.. automodule:: i18n
+   :members:
+
 Task Presentation
 -----------------
 

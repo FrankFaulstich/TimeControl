@@ -29,7 +29,7 @@ from tt.sync_messages import (register_error_message, sign_in_error_message,
 from tt.markdown_editor import editor_html
 from tt import known_words
 from tt import note_media
-from i18n import _
+from i18n import _, language_available
 
 try:
     from update import (restore_previous_version, known_update, apply_update,
@@ -3673,12 +3673,8 @@ def view_settings():
 
     with _settings_section("language", _("Change Language")):
         supported_languages = {'en': 'English', 'de': 'Deutsch', 'fr': 'Français', 'es': 'Español', 'cs': 'Čeština'}
-        # 'en' is always available as the default
-        available_languages = {'en': 'English'}
-        # Add other languages if their locale directory exists
-        for lang, name in supported_languages.items():
-            if lang != 'en' and os.path.isdir(os.path.join('locale', lang)):
-                available_languages[lang] = name
+        available_languages = {code: name for code, name in supported_languages.items()
+                               if language_available(code)}
 
         lang_codes = list(available_languages.keys())
         lang_names = [f"{name} ({code})" for code, name in available_languages.items()]
