@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 from datetime import datetime
@@ -48,6 +47,7 @@ sys.path.append(SCRIPT_DIR)
 os.chdir(SCRIPT_DIR)
 
 try:
+    from tt import config_file
     from tt.TimeTracker import TimeTracker
 except ImportError as e:
     print(f"Error importing TimeTracker: {e}", file=sys.stderr)
@@ -58,13 +58,7 @@ CONFIG_FILE = 'config.json'
 
 def load_config():
     """Loads the configuration from the config.json file."""
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except (IOError, json.JSONDecodeError):
-            pass
-    return {}
+    return config_file.read_or_defaults(CONFIG_FILE)
 
 
 # The host/port/path have to be known before the server instance (and its

@@ -4,6 +4,9 @@ __pycache__/
 
 data.json
 config.json
+# What is left of config.json being written when the process was stopped
+# (tt/config_file.py). It may hold the password of a mailbox, as that does.
+.tmp_config_*.json
 # The spell check's known words (issue #688), kept beside data.json.
 known_words.json
 # The pictures pasted into the notes (issue #683), kept beside data.json -

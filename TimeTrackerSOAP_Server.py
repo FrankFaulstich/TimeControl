@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import logging
@@ -119,6 +118,7 @@ except ImportError:
 # We add the current directory to the path so that tt.TimeTracker can be found
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 try:
+    from tt import config_file
     from tt.TimeTracker import TimeTracker
 except ImportError as e:
     print(f"Fehler beim Importieren von TimeTracker: {e}")
@@ -447,10 +447,7 @@ class _ServerWithoutNameLookup(WSGIServer):
 
 def load_config():
     """Loads the configuration from the config.json file."""
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {}
+    return config_file.read_or_defaults(CONFIG_FILE)
 
 def main():
     # Load configuration

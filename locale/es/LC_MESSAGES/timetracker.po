@@ -3570,3 +3570,22 @@ msgstr "Clave añadida, pero solo para leer. Este dispositivo sigue usando la fr
 
 msgid "This passphrase has been used for this account before. Choose a new one: a device that knows both could not tell which one applies."
 msgstr "Esta frase de contraseña ya se ha usado antes para esta cuenta. Elige una nueva: un dispositivo que conozca ambas no podría saber cuál es la válida."
+
+#, python-brace-format
+msgid "The settings could not be saved: {error}"
+msgstr "No se pudo guardar la configuración: {error}"
+
+#, python-brace-format
+msgid "The settings in {path} cannot be read, so the default settings are used: {error}"
+msgstr "No se puede leer la configuración en {path}, por lo que se usa la configuración predeterminada: {error}"
+
+msgid "The file is left as it is, and no settings can be changed until it can be read again. Correct it, or rename it to start over with the default settings, and then start the application again. Until then, tasks may be missing here if they are kept in another file than data.json."
+msgstr "El archivo se deja como está y no se puede cambiar la configuración hasta que se pueda leer de nuevo. Corrígelo o cámbiale el nombre para empezar de nuevo con la configuración predeterminada, y después reinicia la aplicación. Hasta entonces pueden faltar tareas aquí si se guardan en un archivo distinto de data.json."
+
+#, python-brace-format
+msgid "Leaving {filename} as it is, because it or its backup cannot be read: {error}"
+msgstr "{filename} se deja como está, porque no se puede leer el archivo o su copia de seguridad: {error}"
+
+#, python-brace-format
+msgid "The settings name {path} as the data file, but {other} is still open here. Start the application again to change over. Until then, what you enter here is kept in {other} only and is not synchronised."
+msgstr "La configuración indica {path} como archivo de datos, pero aquí sigue abierto {other}. Reinicia la aplicación para cambiar de archivo. Hasta entonces, lo que introduzcas aquí solo se guarda en {other} y no se sincroniza."

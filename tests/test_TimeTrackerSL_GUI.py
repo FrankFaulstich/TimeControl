@@ -1,4 +1,5 @@
 import ast
+import json
 import unittest
 import unittest.mock
 import os
@@ -21,20 +22,18 @@ class TestStreamlitGUI(unittest.TestCase):
     These tests use mocks to avoid actually starting servers or opening windows.
     """
 
-    @unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists')
-    @unittest.mock.patch('TimeTrackerSL_GUI.json.load')
+    @unittest.mock.patch('TimeTrackerSL_GUI.config_file.read')
     @unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.create_window')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.start')
     @unittest.mock.patch('TimeTrackerSL_GUI.time.sleep')
-    def test_start_streamlit_server_default_port(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_json_load, mock_exists):
+    def test_start_streamlit_server_default_port(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_read):
         """
         Tests if the server and window are created with default values when config is empty.
         """
         # --- Setup ---
-        # Simulate that config.json exists but is empty or doesn't contain the port
-        mock_exists.return_value = True
-        mock_json_load.return_value = {}
+        # Simulate a config.json that doesn't contain the port
+        mock_read.return_value = {}
 
         # --- Action ---
         TimeTrackerSL_GUI.start_streamlit_server()
@@ -54,13 +53,12 @@ class TestStreamlitGUI(unittest.TestCase):
         # 3. Check if the webview event loop was started
         mock_webview_start.assert_called_once()
 
-    @unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists')
-    @unittest.mock.patch('TimeTrackerSL_GUI.json.load')
+    @unittest.mock.patch('TimeTrackerSL_GUI.config_file.read')
     @unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.create_window')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.start')
     @unittest.mock.patch('TimeTrackerSL_GUI.time.sleep')
-    def test_start_streamlit_server_restores_window_position(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_json_load, mock_exists):
+    def test_start_streamlit_server_restores_window_position(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_read):
         """
         Regression test: the window's last saved position (window_x/window_y)
         must be restored on startup, not just its size - as long as that
@@ -71,8 +69,7 @@ class TestStreamlitGUI(unittest.TestCase):
         (0, 0, 1512, 982) is squarely inside the real main screen).
         """
         # --- Setup ---
-        mock_exists.return_value = True
-        mock_json_load.return_value = {
+        mock_read.return_value = {
             'window_width': 1200,
             'window_height': 800,
             'window_x': 100,
@@ -213,19 +210,17 @@ class TestStreamlitGUI(unittest.TestCase):
             result = TimeTrackerSL_GUI._safe_window_position(100, 100, 1200, 800)
         self.assertEqual(result, (None, None))
 
-    @unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists')
-    @unittest.mock.patch('TimeTrackerSL_GUI.json.load')
+    @unittest.mock.patch('TimeTrackerSL_GUI.config_file.read')
     @unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.create_window')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.start')
     @unittest.mock.patch('TimeTrackerSL_GUI.time.sleep')
-    def test_start_streamlit_server_starts_mcp_server_when_enabled(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_json_load, mock_exists):
+    def test_start_streamlit_server_starts_mcp_server_when_enabled(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_read):
         """
         The optional MCP server must only be started as a second subprocess
         when explicitly enabled in config.json, using the configured port.
         """
-        mock_exists.return_value = True
-        mock_json_load.return_value = {'mcp_server_enabled': True, 'mcp_port': 8765}
+        mock_read.return_value = {'mcp_server_enabled': True, 'mcp_port': 8765}
 
         TimeTrackerSL_GUI.start_streamlit_server()
 
@@ -233,36 +228,32 @@ class TestStreamlitGUI(unittest.TestCase):
         mcp_call_args = mock_popen.call_args_list[1][0][0]
         self.assertIn('TimeTrackerMCP_Server.py', mcp_call_args)
 
-    @unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists')
-    @unittest.mock.patch('TimeTrackerSL_GUI.json.load')
+    @unittest.mock.patch('TimeTrackerSL_GUI.config_file.read')
     @unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.create_window')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.start')
     @unittest.mock.patch('TimeTrackerSL_GUI.time.sleep')
-    def test_start_streamlit_server_skips_mcp_server_by_default(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_json_load, mock_exists):
+    def test_start_streamlit_server_skips_mcp_server_by_default(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_read):
         """The MCP server must not be started unless explicitly enabled."""
-        mock_exists.return_value = True
-        mock_json_load.return_value = {}
+        mock_read.return_value = {}
 
         TimeTrackerSL_GUI.start_streamlit_server()
 
         mock_popen.assert_called_once()
 
-    @unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists')
-    @unittest.mock.patch('TimeTrackerSL_GUI.json.load')
+    @unittest.mock.patch('TimeTrackerSL_GUI.config_file.read')
     @unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.create_window')
     @unittest.mock.patch('TimeTrackerSL_GUI.webview.start')
     @unittest.mock.patch('TimeTrackerSL_GUI.time.sleep')
-    def test_start_streamlit_server_skips_mcp_server_for_stdio_transport(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_json_load, mock_exists):
+    def test_start_streamlit_server_skips_mcp_server_for_stdio_transport(self, mock_sleep, mock_webview_start, mock_create_window, mock_popen, mock_read):
         """
         With the stdio transport, the MCP client spawns
         TimeTrackerMCP_Server.py itself and talks to it over stdin/stdout, so
         the GUI must not also launch it as a background subprocess - even if
         'mcp_server_enabled' is true.
         """
-        mock_exists.return_value = True
-        mock_json_load.return_value = {'mcp_server_enabled': True, 'mcp_transport': 'stdio', 'mcp_port': 8765}
+        mock_read.return_value = {'mcp_server_enabled': True, 'mcp_transport': 'stdio', 'mcp_port': 8765}
 
         TimeTrackerSL_GUI.start_streamlit_server()
 
@@ -280,13 +271,19 @@ class TestStreamlitGUI(unittest.TestCase):
         mock_window.x = 50
         mock_window.y = 75
 
-        with unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists', return_value=True), \
-             unittest.mock.patch('builtins.open', unittest.mock.mock_open()), \
-             unittest.mock.patch('TimeTrackerSL_GUI.json.load', return_value={}), \
-             unittest.mock.patch('TimeTrackerSL_GUI.json.dump') as mock_json_dump:
-            TimeTrackerSL_GUI.save_window_state(mock_window)
+        # In a folder of its own: this really writes a config.json.
+        scratch = tempfile.mkdtemp(prefix='tc-window-')
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(scratch)
+        with open('config.json', 'w', encoding='utf-8') as handle:
+            json.dump({'language': 'de', 'window_x': 1}, handle)
 
-        saved_config = mock_json_dump.call_args[0][0]
+        TimeTrackerSL_GUI.save_window_state(mock_window)
+
+        with open('config.json', encoding='utf-8') as handle:
+            saved_config = json.load(handle)
+        self.assertEqual(saved_config['language'], 'de')
         self.assertEqual(saved_config['window_width'], 1024)
         self.assertEqual(saved_config['window_height'], 768)
         self.assertEqual(saved_config['window_x'], 50)
@@ -345,7 +342,7 @@ class TestStreamlitGathersNoUsageStatistics(unittest.TestCase):
     def _started_with(self, frozen):
         """The command line start_streamlit_server() hands to Popen."""
         with unittest.mock.patch.object(TimeTrackerSL_GUI, '_is_frozen', return_value=frozen), \
-             unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists', return_value=False), \
+             unittest.mock.patch('TimeTrackerSL_GUI.config_file.read', return_value={}), \
              unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen') as popen, \
              unittest.mock.patch('TimeTrackerSL_GUI.webview.create_window'), \
              unittest.mock.patch('TimeTrackerSL_GUI.webview.start'), \
@@ -409,8 +406,7 @@ class TestCarryingOutARestart(unittest.TestCase):
         child = unittest.mock.MagicMock()
         child.poll.return_value = exit_code
         child.returncode = exit_code
-        with unittest.mock.patch('TimeTrackerSL_GUI.os.path.exists', return_value=True), \
-             unittest.mock.patch('TimeTrackerSL_GUI.json.load',
+        with unittest.mock.patch('TimeTrackerSL_GUI.config_file.read',
                                  return_value={'view_mode': view_mode}), \
              unittest.mock.patch('TimeTrackerSL_GUI.subprocess.Popen',
                                  return_value=child), \

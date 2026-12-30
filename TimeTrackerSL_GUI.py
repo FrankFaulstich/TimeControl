@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import sys
@@ -10,6 +9,7 @@ except ImportError:
 import time
 import threading
 
+from tt import config_file
 from tt.TimeTracker import TimeTracker
 
 try:
@@ -129,18 +129,15 @@ def save_window_state(window):
 
     """
     try:
-        config = {}
-        if os.path.exists(CONFIG_FILE):
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                config = json.load(f)
+        # Raises for a file that cannot be read, which then stays as it is.
+        config = config_file.read(CONFIG_FILE)
 
         config['window_width'] = int(window.width)
         config['window_height'] = int(window.height)
         config['window_x'] = int(window.x)
         config['window_y'] = int(window.y)
 
-        with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(config, f, indent=4)
+        config_file.write(config, CONFIG_FILE)
     except Exception as e:
         print(f"Error saving window state: {e}")
 
@@ -299,21 +296,19 @@ def start_streamlit_server():
     mcp_transport = 'http'
     mcp_port = 8700
 
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-                port = config.get('streamlit_port', 8501)
-                width = config.get('window_width', 800)
-                height = config.get('window_height', 600)
-                x = config.get('window_x', None)
-                y = config.get('window_y', None)
-                view_mode = config.get('view_mode', 'webview')
-                mcp_server_enabled = config.get('mcp_server_enabled', False)
-                mcp_transport = config.get('mcp_transport', 'http')
-                mcp_port = config.get('mcp_port', 8700)
-        except (json.JSONDecodeError, IOError) as e:
-            print(f"Warning: Could not read config.json. Using default settings. Error: {e}")
+    try:
+        config = config_file.read(CONFIG_FILE)
+        port = config.get('streamlit_port', 8501)
+        width = config.get('window_width', 800)
+        height = config.get('window_height', 600)
+        x = config.get('window_x', None)
+        y = config.get('window_y', None)
+        view_mode = config.get('view_mode', 'webview')
+        mcp_server_enabled = config.get('mcp_server_enabled', False)
+        mcp_transport = config.get('mcp_transport', 'http')
+        mcp_port = config.get('mcp_port', 8700)
+    except config_file.ConfigUnreadable as e:
+        print(f"Warning: Could not read config.json. Using default settings. Error: {e}")
 
     print(f"Starting TimeControl GUI on port {port}...")
 

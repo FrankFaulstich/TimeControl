@@ -175,6 +175,8 @@ there to show the shape, not to be copied.
 
 All of these MCP settings can also be changed from the GUI, under **Settings → MCP Server Settings**, and the sync settings under **Settings → Sync Server Settings**.
 
+If `config.json` cannot be read — after a typo in an edit by hand, say — the application runs with the default settings and leaves the file alone. Every page then says what is wrong and where, and the settings cannot be changed until the file is corrected, or renamed to start over with the defaults. Until then you may be looking at an empty `data.json` instead of the `data_file` you configured; your tasks are still in that one. Start the application again once the file is corrected: a page left open keeps the `data.json` it has — it says so, and does not synchronise it — and the language, for one, is only read at the start.
+
 Your sync **username and password are deliberately not in this file.** Signing in stores an access token in the per-user configuration directory instead — `%APPDATA%\TimeControl\` on Windows, `~/.config/TimeControl/` elsewhere. That way you can copy `config.json` to your second machine to give it the same server without handing it your credentials, and the token never travels with the project directory into a backup or a repository.
 
 ---

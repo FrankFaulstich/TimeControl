@@ -1,6 +1,8 @@
 import gettext
-import json
 import os
+import sys
+
+from tt import config_file
 
 CONFIG_FILE = 'config.json'
 
@@ -18,23 +20,21 @@ def _initialize_translator():
     This logic runs once when the module is first imported.
     """
     lang = 'en'
-    config = {}
 
+    # What goes wrong is said on stderr: this runs in the MCP server too,
+    # whose stdout is the channel to its client.
     try:
-        if os.path.exists(CONFIG_FILE):
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-            lang = config.get('language', 'en')
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass  # Config will be created if it doesn't exist or is invalid
-
-    if 'language' not in config:
-        config['language'] = lang
-        try:
-            with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-                json.dump(config, f, indent=4)
-        except IOError:
-            print(f"Warning: Could not write language setting to {CONFIG_FILE}")
+        config = config_file.read(CONFIG_FILE)
+        lang = config.get('language', 'en')
+        if 'language' not in config:
+            config['language'] = lang
+            config_file.write(config, CONFIG_FILE)
+    except config_file.ConfigUnreadable as error:
+        # Left as it is, for its owner to repair (issue #724). The interface
+        # says so on every page; this is for everything else.
+        config_file.say_unreadable(error, CONFIG_FILE)
+    except OSError:
+        print(f"Warning: Could not write language setting to {CONFIG_FILE}", file=sys.stderr)
 
     # If the language is English, we use the source strings directly.
     # This avoids issues where a stale or incorrect 'en' translation file (MO)
